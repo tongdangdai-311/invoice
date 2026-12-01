@@ -170,7 +170,7 @@
 
   <div class="chart-card">
     <div class="chart-head">
-      <h2 class="chart-title">Spend by purchase month</h2>
+      <h2 class="chart-title">Spend by invoice month</h2>
       <span id="chart-note" class="chart-note"></span>
     </div>
     <div id="chart"></div>
@@ -226,7 +226,7 @@ let drafts = [];  // Scraped invoices waiting for review (unpaid list only).
 const open = new Set();
 // The same page shows unpaid invoices at /fw-webb and paid ones at /fw-webb/paid.
 const PAID = location.pathname.replace(/\/$/, "").endsWith("/paid");
-const COLUMNS = ["", "Order ID", "Job name", "Picked up by", "Memo", "Job type", "Items", "Total price", "Date purchased", "Due date",
+const COLUMNS = ["", "Order ID", "Job name", "Picked up by", "Memo", "Job type", "Items", "Total price", "Invoice date", "Due date",
   ...(PAID ? ["Card", "Paid by", "Date paid", ""] : [""])];
 
 function el(tag, props = {}, ...children) {
@@ -267,7 +267,7 @@ function formatDate(value) {
   const date = parseUtc(value);
   return date ? date.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }) : "";
 }
-// Purchase dates are calendar days (no time), so read them as local dates, not UTC.
+// Invoice dates are calendar days (no time), so read them as local dates, not UTC.
 function formatDay(value) {
   const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(value || "");
   if (!match) return "";
@@ -544,13 +544,13 @@ function setUpMode() {
   $("head").replaceChildren(...COLUMNS.map((name) => {
     const th = el("th", {
       textContent: name,
-      className: name === "Items" || name === "Total price" ? "num" : name === "Date purchased" ? "date-col" : "",
+      className: name === "Items" || name === "Total price" ? "num" : name === "Invoice date" ? "date-col" : "",
     });
     if (name === "Due date") th.append(dueSortButton());
     return th;
   }));
   $("draft-head").replaceChildren(...DRAFT_COLUMNS.map((name) => el("th", {
-    textContent: name, className: name === "Items" || name === "Total price" ? "num" : name === "Date purchased" ? "date-col" : "" })));
+    textContent: name, className: name === "Items" || name === "Total price" ? "num" : name === "Invoice date" ? "date-col" : "" })));
   if (!PAID) return;
   document.body.classList.add("paid");
   document.title = "F.W. Webb Paid Invoices";
@@ -565,7 +565,7 @@ function setUpMode() {
 }
 
 // ---- Draft list ----
-const DRAFT_COLUMNS = ["", "Order ID", "Job name", "Picked up by", "Memo", "Job type", "Items", "Total price", "Date purchased", "Due date", ""];
+const DRAFT_COLUMNS = ["", "Order ID", "Job name", "Picked up by", "Memo", "Job type", "Items", "Total price", "Invoice date", "Due date", ""];
 
 function renderDrafts() {
   $("drafts").hidden = PAID || drafts.length === 0;
@@ -645,7 +645,7 @@ async function finishDrafts(action) {
 $("drafts-add").addEventListener("click", () => finishDrafts("add"));
 $("drafts-cancel").addEventListener("click", () => finishDrafts("discard"));
 
-// ---- Slicers: purchase month and job type. Empty set = no filter ("All"). ----
+// ---- Slicers: invoice month, job and job type. Empty set = no filter ("All"). ----
 const pickedMonths = new Set();
 const pickedTypes = new Set();
 const pickedJobs = new Set();
@@ -693,7 +693,7 @@ function renderSlicers() {
   renderSlicer("type-chips", pickedTypes, types, (key) => key === NO_TYPE ? "No type" : key);
 }
 
-// ---- Bar chart: total per purchase month, for the orders that pass search + job type. ----
+// ---- Bar chart: total per invoice month, for the orders that pass search + job type. ----
 // Every month between the first and last purchase gets a bar (0 if none), so gaps show.
 function monthRange(keys) {
   if (!keys.length) return [];
@@ -723,7 +723,7 @@ function renderChart(base) {
   const undated = base.filter((o) => monthOf(o) === NO_DATE).length;
   $("chart-note").textContent = [
     pickedMonths.size ? "Click a bar to add or remove its month" : "Click a bar to filter to that month",
-    undated ? `${undated} order${undated === 1 ? "" : "s"} with no purchase date not shown` : "",
+    undated ? `${undated} order${undated === 1 ? "" : "s"} with no invoice date not shown` : "",
   ].filter(Boolean).join(" · ");
 
   const svgNS = "http://www.w3.org/2000/svg";
@@ -733,7 +733,7 @@ function renderChart(base) {
     return n;
   };
   if (!months.length) {
-    $("chart").replaceChildren(el("p", { className: "chart-note", textContent: "No purchase dates yet, so there is nothing to chart." }));
+    $("chart").replaceChildren(el("p", { className: "chart-note", textContent: "No invoice dates yet, so there is nothing to chart." }));
     return;
   }
   const width = Math.max($("chart").clientWidth, 320), height = 190;
@@ -744,7 +744,7 @@ function renderChart(base) {
   const slot = plotW / months.length;
   const barW = Math.max(4, Math.min(48, slot - 2 - slot * 0.25));  // At least a 2px gap between bars.
   const svg = node("svg", { viewBox: `0 0 ${width} ${height}`, role: "img",
-    "aria-label": `Spend by purchase month, ${monthName(months[0])} to ${monthName(months[months.length - 1])}` });
+    "aria-label": `Spend by invoice month, ${monthName(months[0])} to ${monthName(months[months.length - 1])}` });
 
   for (let i = 0; i <= 4; i++) {  // Recessive gridlines with dollar labels.
     const value = (max / 4) * i, gy = y(value);
@@ -830,8 +830,8 @@ function render() {
       el("td", {
         textContent: order.purchased_on ? formatDay(order.purchased_on) : "—",
         title: order.purchased_on
-          ? `Order date from F.W. Webb. Added here ${formatDateTime(order.imported_at)}`
-          : `Purchase date unknown (imported from a CSV). Added here ${formatDateTime(order.imported_at)}`,
+          ? `Invoice date from F.W. Webb. Added here ${formatDateTime(order.imported_at)}`
+          : `Invoice date unknown (imported from a CSV). Added here ${formatDateTime(order.imported_at)}`,
         className: "date",
       }),
       dueDateCell(order),

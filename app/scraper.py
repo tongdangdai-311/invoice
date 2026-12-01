@@ -18,7 +18,8 @@ from playwright.sync_api import Error as PlaywrightError
 from playwright.sync_api import sync_playwright
 
 from app.store import (
-    DATA_DIR, fill_picked_up_by, known_invoice_ids, parse_csv, person_from_job_name, save_orders,
+    DATA_DIR, fill_picked_up_by, fix_invoice_date, known_invoice_ids, parse_csv,
+    person_from_job_name, save_orders,
 )
 
 LOGIN_URL = os.environ.get(
@@ -40,9 +41,10 @@ INVOICE_ID_RE = re.compile(r"Invoice ID:\s*(\d+)")
 BILL_FIELD_RE = r"{}\s*(.*?)\s*(?={}|$)"
 EXPORT_LABEL_RE = re.compile(r"^\s*(export|download)\s*$", re.I)
 
-# The invoice page shows "Order Date: 07/21/2026" (when it was bought) and "Invoice Date: ...".
-ORDER_DATE_RE = re.compile(r"Order Date:?\s*(\d{1,2})/(\d{1,2})/(\d{4})", re.I)
+# The invoice page shows "Invoice Date: 11/03/2026" and "Order Date: 10/26/2026". The app's
+# purchase date is the Invoice Date (the due date counts from it); Order Date is only a fallback.
 INVOICE_DATE_RE = re.compile(r"Invoice Date:?\s*(\d{1,2})/(\d{1,2})/(\d{4})", re.I)
+ORDER_DATE_RE = re.compile(r"Order Date:?\s*(\d{1,2})/(\d{1,2})/(\d{4})", re.I)
 
 # The web app watches for these exact lines to know when to ask you to sign in.
 SIGN_IN_NEEDED = "Please sign in using the browser window (waiting up to 5 minutes)..."
@@ -127,6 +129,19 @@ def wait_for_sign_in(page) -> None:
     log(SIGNED_IN)
 
 
+def invoice_dates_from_bill(text: str) -> dict[str, date]:
+    """Invoice ID -> its Invoice Date, read from the Pay My Bill text
+    ("Invoice ID: 84024735 Balance: 4,745.15 Invoice Date: 11/23/2026 ...")."""
+    text = re.sub(r"\s+", " ", text)
+    dates = {}
+    for chunk in text.split("Invoice ID:")[1:]:
+        invoice_id = chunk.split()[0] if chunk.split() else ""
+        found = find_purchase_date(chunk.split("Order #:")[0])  # Only this invoice's Invoice Date.
+        if invoice_id.isdigit() and found:
+            dates[invoice_id] = found
+    return dates
+
+
 def picked_up_by_from_bill(text: str) -> dict[str, str]:
     """Invoice ID -> who ordered or picked it up, read from the Pay My Bill text. Only clear
     names are kept (see person_from_job_name); unsure ones are left out."""
@@ -142,7 +157,7 @@ def picked_up_by_from_bill(text: str) -> dict[str, str]:
     return names
 
 
-def find_invoice_ids(page) -> tuple[list[str], dict[str, str]]:
+def find_invoice_ids(page) -> tuple[list[str], dict[str, str], dict[str, date]]:
     page.goto(BILL_URL, wait_until="domcontentloaded")
     if page_state(page, urlparse(BILL_URL).hostname) == "blocked":
         raise Blocked("F.W. Webb blocked this browser (Cloudflare) on Pay My Bill. Try again later.")
@@ -163,12 +178,12 @@ def find_invoice_ids(page) -> tuple[list[str], dict[str, str]]:
         if ids:
             break
         page.wait_for_timeout(1000)
-    return ids, picked_up_by_from_bill(text)
+    return ids, picked_up_by_from_bill(text), invoice_dates_from_bill(text)
 
 
 def find_purchase_date(text: str) -> date | None:
-    """Order Date if shown, otherwise Invoice Date."""
-    for pattern in (ORDER_DATE_RE, INVOICE_DATE_RE):
+    """Invoice Date if shown, otherwise Order Date."""
+    for pattern in (INVOICE_DATE_RE, ORDER_DATE_RE):
         match = pattern.search(text)
         if match:
             month, day, year = (int(part) for part in match.groups())
@@ -179,11 +194,12 @@ def find_purchase_date(text: str) -> date | None:
     return None
 
 
-def download_invoice(page, invoice_id: str, picked_up_by: str = "") -> None:
+def download_invoice(page, invoice_id: str, picked_up_by: str = "",
+                     bill_date: date | None = None) -> None:
     page.goto(INVOICE_URL.format(id=invoice_id), wait_until="domcontentloaded")
     if page_state(page, urlparse(BILL_URL).hostname) == "blocked":
         raise Blocked("F.W. Webb blocked this browser (Cloudflare) partway through. Try again later.")
-    purchased_on = find_purchase_date(page.evaluate("document.body.textContent"))
+    purchased_on = find_purchase_date(page.evaluate("document.body.textContent")) or bill_date
     controls = page.locator("a, button, [role=button]")
     export = controls.filter(has_text=EXPORT_LABEL_RE).or_(
         page.locator('[title="Export" i], [title="Download" i]')
@@ -216,7 +232,7 @@ def scrape() -> int:
             wait_for_sign_in(page)
 
             log("Reading the invoice list...")
-            invoice_ids, picked_up_by = find_invoice_ids(page)
+            invoice_ids, picked_up_by, bill_dates = find_invoice_ids(page)
             if not invoice_ids:
                 page.screenshot(path=DATA_DIR / "no_invoices_found.png")
                 log(f"No invoices found on {page.url}. "
@@ -230,11 +246,15 @@ def scrape() -> int:
             for invoice_id in invoice_ids:
                 if invoice_id in known and invoice_id in picked_up_by:
                     fill_picked_up_by(invoice_id, picked_up_by[invoice_id])
+            # ...and the Invoice Date as their purchase date (older scrapes saved the Order Date).
+            fixed = sum(fix_invoice_date(i, bill_dates[i]) for i in invoice_ids if i in known and i in bill_dates)
+            if fixed:
+                log(f"Updated {fixed} saved invoice{'' if fixed == 1 else 's'} to use the Invoice Date.")
 
             failed = []
             for invoice_id in new_ids:
                 try:
-                    download_invoice(page, invoice_id, picked_up_by.get(invoice_id, ""))
+                    download_invoice(page, invoice_id, picked_up_by.get(invoice_id, ""), bill_dates.get(invoice_id))
                 except (PlaywrightError, ValueError, MySQLError) as error:
                     failed.append(invoice_id)
                     log(f"  {invoice_id}: FAILED, {str(error).splitlines()[0]}")

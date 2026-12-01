@@ -97,7 +97,7 @@ function detailTable(batch, orders) {
   if (batch.undone_at) return el("p", { className: "detail-note", textContent: "These invoices were removed by Undo." });
   if (!orders.length) return el("p", { className: "detail-note", textContent: "None of these invoices are in the list any more." });
   // Invoice ID only. CSV imports have none, so they show the CSV's number (usually the same).
-  const head = el("tr", {}, ...["Invoice ID", "Job name", "Price", "Date purchased", "Due date"].map((h) =>
+  const head = el("tr", {}, ...["Invoice ID", "Job name", "Price", "Invoice date", "Due date"].map((h) =>
     el("th", { textContent: h, className: h === "Price" ? "num" : "" })));
   const rows = orders.map((o) => el("tr", {},
     el("td", { textContent: o.invoice_id || o.order_id }),

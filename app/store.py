@@ -468,6 +468,28 @@ def set_picked_up_by(order_id: str, name: str) -> bool:
         ) > 0
 
 
+def fix_invoice_date(invoice_id: str, invoice_date: date) -> int:
+    """Set an invoice's orders' purchase date to its Invoice Date (older scrapes saved the
+    Order Date). The due date moves with it only if it was the automatic one; a due date
+    typed in by hand is kept. Returns how many orders changed."""
+    changed = 0
+    with _cursor() as cursor:
+        cursor.execute(
+            "SELECT order_id, purchased_on, due_on FROM orders WHERE invoice_id = %s", (invoice_id,)
+        )
+        for row in cursor.fetchall():
+            if row["purchased_on"] == invoice_date:
+                continue
+            automatic = row["due_on"] is None or row["due_on"] == due_date_for(row["purchased_on"])
+            due_on = due_date_for(invoice_date) if automatic else row["due_on"]
+            cursor.execute(
+                "UPDATE orders SET purchased_on = %s, due_on = %s WHERE order_id = %s",
+                (invoice_date, due_on, row["order_id"]),
+            )
+            changed += 1
+    return changed
+
+
 def fill_picked_up_by(invoice_id: str, name: str) -> int:
     """Add a name to an invoice's orders that have none yet (for invoices saved before)."""
     with _cursor() as cursor:
