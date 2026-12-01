@@ -22,9 +22,11 @@
 <main>
   <h1>Invoice Management</h1>
   <form method="post" action="/login">
-    <p id="error" role="alert" hidden>Wrong password, or no password has been set for this site yet.</p>
+    <p id="error" role="alert" hidden>Wrong username or password.</p>
+    <label for="username">Username</label>
+    <input id="username" name="username" autocomplete="username" autocapitalize="none" required autofocus>
     <label for="password">Password</label>
-    <input id="password" name="password" type="password" autocomplete="current-password" required autofocus>
+    <input id="password" name="password" type="password" autocomplete="current-password" required>
     <button type="submit">Sign in</button>
   </form>
 </main>

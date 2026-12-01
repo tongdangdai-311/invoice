@@ -46,8 +46,13 @@
   .detail .paid { color: var(--good); font-size: 12px; font-weight: 600; margin-left: 6px; }
   .detail-note { margin: 8px 0 0; color: var(--muted); font-size: 13px; }
 </style>
+<link rel="stylesheet" href="/static/sidebar.css">
 </head>
 <body>
+<div class="app-shell">
+<aside id="side" class="side"></aside>
+<div class="app-main">
+<header id="top" class="top"></header>
 <main>
   <a class="back" href="/fw-webb">&larr; Invoice list</a>
   <header>
@@ -64,8 +69,12 @@
     <div id="empty" class="empty" hidden>Nothing has been added yet. Invoices you add from the draft list, or import from a CSV, show up here.</div>
   </div>
 </main>
+</div>
+</div>
 
+<script src="/static/sidebar.js"></script>
 <script>
+AppSidebar.start("log").catch(() => {});
 const $ = (id) => document.getElementById(id);
 const openBatches = new Set();     // Log entries whose Details are showing.
 const batchOrders = new Map();     // batch id -> its invoices, fetched once.

@@ -1,0 +1,104 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Task Board</title>
+<link rel="stylesheet" href="/static/sidebar.css">
+<link rel="stylesheet" href="/static/shell.css">
+<style>
+  .add { display: grid; grid-template-columns: 1fr auto; gap: 8px; margin: 0 0 18px; }
+  .add input, .add textarea { width: 100%; padding: 9px 12px; border: 1px solid var(--line); border-radius: 10px; background: #fff; }
+  .add textarea { grid-column: 1 / -1; min-height: 58px; resize: vertical; }
+  .bar { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; justify-content: space-between; margin: 0 0 10px; }
+  .legend { display: flex; gap: 14px; font-size: 13px; color: var(--muted); }
+  .dot { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 5px; vertical-align: -1px; }
+  .back { display: inline-block; margin: 0 0 8px; color: var(--orange-dark); }
+</style>
+</head>
+<body>
+<div class="app-shell">
+  <aside id="side" class="side"></aside>
+  <div class="app-main">
+    <header id="top" class="top"></header>
+    <main>
+      <a id="back" class="back" href="/tasks" hidden>&larr; Task board</a>
+      <h1 id="title">Task board</h1>
+      <p id="lead" class="lead">Everyone's shared tasks, oldest first. Green ones have an owner; red ones are waiting for someone to take them.</p>
+      <p id="message" class="message" role="alert"></p>
+
+      <form id="add" class="add">
+        <input id="add-title" maxlength="200" placeholder="New task, e.g. Pick up PVC fittings for Harvard Standish" aria-label="New task" required>
+        <button class="btn primary" type="submit">Add task</button>
+        <textarea id="add-notes" maxlength="2000" placeholder="Details (optional)" aria-label="Details"></textarea>
+      </form>
+
+      <div class="bar">
+        <div class="legend" aria-hidden="true">
+          <span><span class="dot" style="background: var(--owned)"></span>Has an owner</span>
+          <span><span class="dot" style="background: var(--open)"></span>Unassigned</span>
+        </div>
+        <label class="check"><input id="show-done" type="checkbox"> Show done tasks</label>
+      </div>
+      <div id="list" class="tasks"></div>
+    </main>
+  </div>
+</div>
+<script src="/static/sidebar.js"></script>
+<script src="/static/shell.js"></script>
+<script>
+// /tasks is the main board; /tasks/board/<id> is one person's board.
+const boardOf = Number((location.pathname.match(/^\/tasks\/board\/(\d+)/) || [])[1]) || null;
+let me, users = [];
+
+async function load() {
+  try {
+    const [list, people] = await Promise.all([
+      api(boardOf ? `/api/tasks?owner_id=${boardOf}` : "/api/tasks"), api("/api/users")]);
+    users = people;
+    const showDone = $("show-done").checked;
+    const visible = list.filter((t) => showDone || !t.done_at);
+    // Someone else's board is read-only for members; leaders can act anywhere.
+    const readOnly = Boolean(boardOf) && boardOf !== me.id && me.role !== "leader";
+    $("list").replaceChildren(...(visible.length
+      ? visible.map((t) => taskCard(t, me, { users, onChange: load, readOnly }))
+      : [el("div", { className: "empty", textContent: boardOf ? "No tasks on this board." : "No tasks yet. Add the first one above." })]));
+  } catch (error) {
+    showMessage(`Could not load tasks: ${error.message}`);
+  }
+}
+
+$("add").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const title = $("add-title").value.trim();
+  if (!title) return;
+  try {
+    const { id } = await api("/api/tasks", { method: "POST", json: { title, notes: $("add-notes").value } });
+    // Added from your own board: it goes straight onto your board.
+    if (boardOf === me.id) await api(`/api/tasks/${id}/take`, { method: "POST" });
+    $("add-title").value = "";
+    $("add-notes").value = "";
+    showMessage(`Added "${title}".`, true);
+    await load();
+  } catch (error) {
+    showMessage(`Could not add the task: ${error.message}`);
+  }
+});
+$("show-done").addEventListener("change", load);
+
+startShell(boardOf === null ? "board" : "myboard").then(async (user) => {
+  me = user;
+  if (boardOf) {
+    const owner = (await api("/api/users")).find((u) => u.id === boardOf);
+    const name = boardOf === me.id ? "My" : owner ? `${owner.display_name}'s` : "This";
+    document.title = `${name} board`;
+    $("title").textContent = `${name} board`;
+    $("lead").textContent = "The tasks this person has, oldest first. It's the same data as the task board, so the two always match.";
+    $("back").hidden = false;
+    $("add").hidden = boardOf !== me.id;  // You add to your own board, or to the main board.
+  }
+  load();
+}).catch((error) => showMessage(error.message));
+</script>
+</body>
+</html>

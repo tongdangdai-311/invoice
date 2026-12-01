@@ -1,0 +1,40 @@
+/* The app's left sidebar and top bar, shared by every page. Colours are scoped to these
+   elements so they don't change the look of the page they sit on. */
+.app-shell { display: grid; grid-template-columns: 232px minmax(0, 1fr); min-height: 100vh; }
+.app-main { min-width: 0; }
+.side, .top {
+  --s-ink: #1f1e1b; --s-muted: #6b665c; --s-line: #e8e1d3; --s-card: #fffdf8;
+  --s-orange: #d9662f; --s-orange-dark: #b9521f; --s-amber: #f2b33d;
+  font: 15px/1.5 system-ui, "Segoe UI", sans-serif; color: var(--s-ink);
+}
+.side { background: #fff9ef; border-right: 1px solid var(--s-line); padding: 18px 14px; position: sticky; top: 0; height: 100vh; overflow-y: auto; box-sizing: border-box; }
+.side a { color: inherit; }
+.side :focus-visible, .top :focus-visible { outline: 3px solid var(--s-amber); outline-offset: 2px; }
+.brand { display: flex; align-items: center; gap: 10px; font-weight: 700; text-decoration: none; padding: 4px 8px 18px; }
+.mark { width: 26px; height: 26px; border-radius: 8px; background: linear-gradient(135deg, var(--s-amber), var(--s-orange)); }
+.nav-group { margin: 14px 8px 6px; font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--s-muted); }
+.nav a, .nav span { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 10px; border-radius: 8px; text-decoration: none; }
+.nav a:hover { background: #f6ead6; }
+.nav a[aria-current="page"] { background: var(--s-orange); color: #fff; font-weight: 600; }
+.nav span { color: var(--s-muted); cursor: default; }
+.soon { font-size: 11px; padding: 1px 7px; border-radius: 999px; background: #efe7d8; color: var(--s-muted); }
+
+.top { display: flex; align-items: center; justify-content: flex-end; gap: 12px; padding: 14px 28px; box-sizing: border-box; }
+.top-user { font-size: 14px; color: var(--s-muted); }
+.top-user strong { color: var(--s-ink); }
+.role { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .05em; padding: 2px 8px; border-radius: 999px; margin-left: 6px; background: #f3e3c9; color: var(--s-orange-dark); }
+.signout { font: inherit; font-size: 14px; padding: 6px 14px; border-radius: 999px; border: 1px solid var(--s-line); background: var(--s-card); color: var(--s-muted); cursor: pointer; }
+.signout:hover { color: var(--s-orange-dark); border-color: var(--s-orange); }
+.menu-btn { display: none; margin-right: auto; font: inherit; padding: 6px 12px; border-radius: 8px; border: 1px solid var(--s-line); background: var(--s-card); cursor: pointer; }
+
+@media (max-width: 760px) {
+  .app-shell { grid-template-columns: 1fr; }
+  .side { position: fixed; inset: 0 auto 0 0; width: 260px; z-index: 50; transform: translateX(-100%); transition: transform .2s; box-shadow: 0 0 30px rgba(0,0,0,.15); }
+  .side.open { transform: none; }
+  .menu-btn { display: inline-block; }
+  .top { padding: 12px 16px; }
+}
+@media (prefers-reduced-motion: reduce) { .side { transition: none; } }
+
+/* Pages style their back links as inline-block; keep [hidden] ones hidden. */
+.back[hidden] { display: none !important; }

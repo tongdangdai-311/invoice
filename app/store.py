@@ -45,6 +45,32 @@ SCHEMA = (
     ) CHARACTER SET utf8mb4
     """,
     """
+    CREATE TABLE IF NOT EXISTS users (
+        id            BIGINT AUTO_INCREMENT PRIMARY KEY,
+        username      VARCHAR(64) NOT NULL UNIQUE,
+        display_name  VARCHAR(100) NOT NULL,
+        role          VARCHAR(16) NOT NULL,
+        password_hash VARCHAR(255) NOT NULL,
+        created_at    DATETIME NOT NULL
+    ) CHARACTER SET utf8mb4
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS tasks (
+        id          BIGINT AUTO_INCREMENT PRIMARY KEY,
+        title       VARCHAR(200) NOT NULL,
+        notes       TEXT NOT NULL,
+        created_by  BIGINT NOT NULL,
+        created_at  DATETIME NOT NULL,
+        owner_id    BIGINT NULL,
+        assigned_by BIGINT NULL,
+        done_at     DATETIME NULL,
+        INDEX idx_owner (owner_id),
+        FOREIGN KEY (created_by) REFERENCES users(id),
+        FOREIGN KEY (owner_id) REFERENCES users(id) ON DELETE SET NULL,
+        FOREIGN KEY (assigned_by) REFERENCES users(id) ON DELETE SET NULL
+    ) CHARACTER SET utf8mb4
+    """,
+    """
     CREATE TABLE IF NOT EXISTS import_batches (
         id            BIGINT AUTO_INCREMENT PRIMARY KEY,
         created_at    DATETIME NOT NULL,

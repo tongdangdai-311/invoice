@@ -1,6 +1,4 @@
 """Invoice Management web app. Run with: python -m uvicorn app.main:app"""
-import hashlib
-import hmac
 import os
 import subprocess
 import sys
@@ -13,8 +11,9 @@ import pymysql
 from fastapi import FastAPI, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from pydantic import BaseModel, Field
+from starlette.concurrency import run_in_threadpool
 
-from app import memo_ai, store
+from app import accounts, memo_ai, store, tasks
 from app.scraper import SIGN_IN_NEEDED, SIGNED_IN
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -113,16 +112,22 @@ class Payment(BaseModel):
     paid_by: str = Field(min_length=1, max_length=100)
 
 
-def _session_token(password: str) -> bytes:
-    # Derived from the password, so changing APP_PASSWORD signs everyone out.
-    digest = hmac.new(password.encode(), b"invoice-session", hashlib.sha256).hexdigest()
-    return digest.encode()
+class NewTask(BaseModel):
+    title: str = Field(min_length=1, max_length=200)
+    notes: str = Field("", max_length=2000)
 
 
-def _logged_in(request: Request) -> bool:
-    password = os.environ.get("APP_PASSWORD")  # Unset means nobody can sign in.
-    cookie = request.cookies.get(SESSION_COOKIE, "")
-    return bool(password) and hmac.compare_digest(cookie.encode(), _session_token(password))
+class Assignment(BaseModel):
+    owner_id: int | None  # null unassigns
+
+
+class Done(BaseModel):
+    done: bool
+
+
+def current_user(request: Request) -> dict:
+    """The signed-in user (set by the require_login middleware)."""
+    return request.state.user
 
 
 @app.exception_handler(store.DatabaseNotConfigured)
@@ -142,9 +147,22 @@ def database_error(request: Request, error: Exception) -> JSONResponse:
     )
 
 
+@app.exception_handler(tasks.TaskError)
+def task_error(request: Request, error: Exception) -> JSONResponse:
+    return JSONResponse({"detail": str(error)}, status_code=400)
+
+
 @app.middleware("http")
 async def require_login(request: Request, call_next):
-    if request.url.path == "/login" or _logged_in(request):
+    if request.url.path == "/login":
+        return await call_next(request)
+    token = request.cookies.get(SESSION_COOKIE, "")
+    try:
+        user = await run_in_threadpool(accounts.user_from_token, token) if token else None
+    except (pymysql.MySQLError, store.DatabaseNotConfigured, RuntimeError):
+        user = None
+    if user:
+        request.state.user = user
         return await call_next(request)
     if request.url.path.startswith("/api/"):
         return JSONResponse({"detail": "Sign in required"}, status_code=401)
@@ -157,9 +175,9 @@ def login_page() -> FileResponse:
 
 
 @app.post("/login", include_in_schema=False)
-def login(request: Request, password: str = Form("")) -> RedirectResponse:
-    expected = os.environ.get("APP_PASSWORD")
-    if not expected or not hmac.compare_digest(password.encode(), expected.encode()):
+def login(request: Request, username: str = Form(""), password: str = Form("")) -> RedirectResponse:
+    user = accounts.authenticate(username, password)
+    if user is None:
         time.sleep(1)  # Slows down password guessing.
         return RedirectResponse("/login?error=1", status_code=303)
 
@@ -167,7 +185,7 @@ def login(request: Request, password: str = Form("")) -> RedirectResponse:
     forwarded_proto = request.headers.get("x-forwarded-proto", request.url.scheme)
     response.set_cookie(
         SESSION_COOKIE,
-        _session_token(expected).decode(),
+        accounts.session_token(user),
         max_age=14 * 24 * 60 * 60,
         httponly=True,
         samesite="lax",
@@ -185,7 +203,72 @@ def logout() -> RedirectResponse:
 
 @app.get("/", include_in_schema=False)
 def index() -> FileResponse:
-    return FileResponse(FRONTEND / "index.html")
+    return FileResponse(FRONTEND / "home.html")  # Your to-do list, with the app menu.
+
+
+@app.get("/static/{name}", include_in_schema=False)
+def static_file(name: str) -> FileResponse:
+    """Shared CSS/JS for the sidebar pages. Only plain file names in frontend/static."""
+    path = FRONTEND / "static" / name
+    if "/" in name or "\\" in name or name.startswith(".") or not path.is_file():
+        raise HTTPException(404, "Not found")
+    return FileResponse(path)
+
+
+@app.get("/tasks", include_in_schema=False)
+@app.get("/tasks/board/{user_id}", include_in_schema=False)
+def task_pages(user_id: int | None = None) -> FileResponse:
+    return FileResponse(FRONTEND / "tasks.html")  # Main board, or one person's board.
+
+
+@app.get("/api/me")
+def me(request: Request) -> dict:
+    return current_user(request)
+
+
+@app.get("/api/users")
+def users() -> list[dict]:
+    return accounts.list_users()
+
+
+@app.get("/api/tasks")
+def get_tasks(owner_id: int | None = None) -> list[dict]:
+    return tasks.list_tasks(owner_id)
+
+
+@app.post("/api/tasks", status_code=201)
+def new_task(task: NewTask, request: Request) -> dict:
+    return {"id": tasks.add_task(current_user(request), task.title, task.notes)}
+
+
+@app.post("/api/tasks/{task_id}/take")
+def take_task(task_id: int, request: Request) -> dict:
+    tasks.take_task(current_user(request), task_id)
+    return {"ok": True}
+
+
+@app.post("/api/tasks/{task_id}/assign")
+def assign_task(task_id: int, assignment: Assignment, request: Request) -> dict:
+    tasks.assign_task(current_user(request), task_id, assignment.owner_id)
+    return {"ok": True}
+
+
+@app.post("/api/tasks/{task_id}/release")
+def release_task(task_id: int, request: Request) -> dict:
+    tasks.release_task(current_user(request), task_id)
+    return {"ok": True}
+
+
+@app.post("/api/tasks/{task_id}/done")
+def task_done(task_id: int, done: Done, request: Request) -> dict:
+    tasks.set_done(current_user(request), task_id, done.done)
+    return {"ok": True}
+
+
+@app.delete("/api/tasks/{task_id}")
+def delete_task(task_id: int, request: Request) -> dict:
+    tasks.delete_task(current_user(request), task_id)
+    return {"ok": True}
 
 
 @app.get("/fw-webb", include_in_schema=False)

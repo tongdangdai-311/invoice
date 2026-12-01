@@ -1,0 +1,99 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>My To-do</title>
+<link rel="stylesheet" href="/static/sidebar.css">
+<link rel="stylesheet" href="/static/shell.css">
+<style>
+  .summary { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px; margin: 0 0 8px; }
+  .stat { display: block; text-decoration: none; }
+  .stat .n { font-size: 28px; font-weight: 700; line-height: 1.1; }
+  .stat .label { color: var(--muted); font-size: 13px; }
+  .stat.alert .n { color: var(--open); }
+  a.stat:hover { border-color: var(--orange); }
+  .team { display: grid; gap: 6px; }
+  .member { display: flex; justify-content: space-between; gap: 12px; padding: 10px 14px; text-decoration: none; }
+  .member:hover { border-color: var(--orange); }
+  .member .count { color: var(--muted); font-size: 14px; font-variant-numeric: tabular-nums; }
+  details summary { cursor: pointer; color: var(--muted); margin: 18px 0 8px; }
+</style>
+</head>
+<body>
+<div class="app-shell">
+  <aside id="side" class="side"></aside>
+  <div class="app-main">
+    <header id="top" class="top"></header>
+    <main>
+      <h1 id="hello">Your to-do</h1>
+      <p class="lead">Your tasks, oldest first, so the longest-waiting work is on top.</p>
+      <p id="message" class="message" role="alert"></p>
+
+      <div class="summary">
+        <div class="card stat"><div class="n" id="n-mine">–</div><div class="label">open tasks for you</div></div>
+        <a class="card stat" id="open-link" href="/tasks"><div class="n" id="n-open">–</div><div class="label">unassigned on the task board</div></a>
+      </div>
+
+      <h2>To do</h2>
+      <div id="mine" class="tasks"></div>
+
+      <details id="done-box" hidden>
+        <summary id="done-summary">Done</summary>
+        <div id="done" class="tasks"></div>
+      </details>
+
+      <section id="team-box" hidden>
+        <h2>Team: who's doing what</h2>
+        <div id="team" class="team"></div>
+      </section>
+    </main>
+  </div>
+</div>
+<script src="/static/sidebar.js"></script>
+<script src="/static/shell.js"></script>
+<script>
+let me, users = [];
+
+async function load() {
+  try {
+    const [all, people] = await Promise.all([api("/api/tasks"), api("/api/users")]);
+    users = people;
+    const mine = all.filter((t) => t.owner_id === me.id);
+    const open = mine.filter((t) => !t.done_at);
+    const done = mine.filter((t) => t.done_at);
+    const unassigned = all.filter((t) => t.owner_id === null);
+    const opts = { users, onChange: load };
+
+    $("n-mine").textContent = open.length;
+    $("n-open").textContent = unassigned.length;
+    $("open-link").classList.toggle("alert", unassigned.length > 0);
+    $("mine").replaceChildren(...(open.length ? open.map((t) => taskCard(t, me, opts))
+      : [el("div", { className: "empty" }, "Nothing on your list. ", el("a", { href: "/tasks", textContent: "Pick a task from the board" }), ".")]));
+    $("done-box").hidden = done.length === 0;
+    $("done-summary").textContent = `Done (${done.length})`;
+    $("done").replaceChildren(...done.map((t) => taskCard(t, me, opts)));
+
+    // Leaders see who has what (open tasks per person), each linking to that person's board.
+    $("team-box").hidden = me.role !== "leader";
+    if (me.role === "leader") {
+      $("team").replaceChildren(...users.map((u) => {
+        const n = all.filter((t) => t.owner_id === u.id && !t.done_at).length;
+        return el("a", { className: "card member", href: `/tasks/board/${u.id}` },
+          el("span", {}, el("strong", { textContent: u.display_name }), ` · ${u.role}`),
+          el("span", { className: "count", textContent: `${n} open →` }));
+      }));
+    }
+  } catch (error) {
+    showMessage(`Could not load your tasks: ${error.message}`);
+  }
+}
+
+startShell("home").then((user) => {
+  me = user;
+  $("hello").textContent = `Hi ${me.display_name}, here's your to-do`;
+  load();
+}).catch((error) => showMessage(error.message));
+</script>
+</body>
+</html>

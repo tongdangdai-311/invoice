@@ -1,0 +1,59 @@
+/* Shared look for the task pages (home, tasks). The sidebar itself is sidebar.css. */
+:root {
+  --ink: #1f1e1b; --muted: #6b665c; --line: #e8e1d3; --bg: #faf7f0; --card: #fffdf8;
+  --orange: #d9662f; --orange-dark: #b9521f; --amber: #f2b33d;
+  --owned: #1d6b3a; --owned-bg: #edf7f0; --open: #b42318; --open-bg: #fdf0ee;
+  --side: 232px;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.5 system-ui, "Segoe UI", sans-serif; }
+a { color: inherit; }
+button, input, select, textarea { font: inherit; color: inherit; }
+button { cursor: pointer; }
+:focus-visible { outline: 3px solid var(--amber); outline-offset: 2px; }
+
+main { padding: 6px 28px 60px; max-width: 980px; }
+h1 { font-family: Georgia, "Times New Roman", serif; font-weight: 400; font-size: 32px; margin: 0 0 4px; }
+.lead { color: var(--muted); margin: 0 0 24px; }
+h2 { font-size: 17px; margin: 28px 0 10px; }
+.message { margin: 0 0 14px; color: var(--open); }
+.message.ok { color: var(--owned); }
+.message:empty { display: none; }
+
+/* Buttons. */
+.btn { padding: 6px 14px; border-radius: 999px; border: 1px solid var(--line); background: var(--card); font-size: 14px; white-space: nowrap; }
+.btn:hover { border-color: var(--orange); color: var(--orange-dark); }
+.btn.primary { background: var(--orange); border-color: var(--orange); color: #fff; font-weight: 600; }
+.btn.primary:hover { background: var(--orange-dark); color: #fff; }
+.btn.small { padding: 3px 10px; font-size: 13px; }
+.btn.danger:hover { border-color: var(--open); color: var(--open); }
+.btn:disabled { opacity: .55; cursor: default; }
+
+/* Task cards. Color plus a text label, so ownership never relies on color alone. */
+.tasks { display: grid; gap: 8px; }
+.task { display: grid; grid-template-columns: 1fr auto; gap: 6px 16px; align-items: center; padding: 12px 14px; border-radius: 10px; border: 1px solid var(--line); border-left-width: 5px; background: var(--card); }
+.task.owned { border-color: #b9dcc5; border-left-color: var(--owned); background: var(--owned-bg); }
+.task.open { border-color: #f1c4bd; border-left-color: var(--open); background: var(--open-bg); }
+.task.done .title { text-decoration: line-through; color: var(--muted); }
+.title { font-weight: 600; }
+.notes { color: var(--muted); font-size: 14px; white-space: pre-wrap; }
+.meta { color: var(--muted); font-size: 13px; }
+.state { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 600; }
+.task.owned .state { color: var(--owned); }
+.task.open .state { color: var(--open); }
+.state a { text-decoration: none; }
+.state a:hover { text-decoration: underline; }
+.actions { display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end; align-items: center; }
+.actions select { padding: 4px 8px; border-radius: 8px; border: 1px solid var(--line); background: #fff; font-size: 13px; }
+.check { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; }
+.check input { width: 18px; height: 18px; accent-color: var(--owned); }
+.empty { padding: 26px; text-align: center; color: var(--muted); border: 1px dashed var(--line); border-radius: 10px; }
+
+.card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 16px; }
+
+@media (max-width: 760px) {
+  main { padding: 4px 16px 48px; }
+  .task { grid-template-columns: 1fr; }
+  .actions { justify-content: flex-start; }
+}
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }

@@ -121,10 +121,15 @@
   .items td, .items th { padding: 5px 10px; }
   .empty { padding: 44px 20px; text-align: center; color: var(--muted); }
 </style>
+<link rel="stylesheet" href="/static/sidebar.css">
 </head>
 <body>
+<div class="app-shell">
+<aside id="side" class="side"></aside>
+<div class="app-main">
+<header id="top" class="top"></header>
 <main>
-  <a id="back" class="back" href="/">&larr; All suppliers</a>
+  <a id="back" class="back" href="/fw-webb" hidden>&larr; Invoice list</a>
   <header>
     <div class="title">
       <h1 id="title">F.W. Webb Invoices</h1>
@@ -187,6 +192,8 @@
     <div id="empty" class="empty" hidden></div>
   </div>
 </main>
+</div>
+</div>
 
 <dialog id="signin-dialog" aria-labelledby="signin-title">
   <h2 id="signin-title">Sign in to F.W. Webb?</h2>
@@ -218,7 +225,9 @@
   </form>
 </dialog>
 
+<script src="/static/sidebar.js"></script>
 <script>
+AppSidebar.start((location.pathname.replace(/\/$/, "").endsWith("/paid") ? "paid" : "invoices")).catch(() => {});
 const $ = (id) => document.getElementById(id);
 const money = (cents) => (cents / 100).toLocaleString("en-US", { style: "currency", currency: "USD" });
 let orders = [];
@@ -555,8 +564,7 @@ function setUpMode() {
   document.body.classList.add("paid");
   document.title = "F.W. Webb Paid Invoices";
   $("title").textContent = "F.W. Webb Paid Invoices";
-  $("back").href = "/fw-webb";
-  $("back").textContent = "← Invoice list";
+  $("back").hidden = false;
   $("paid-link").hidden = true;
   $("log-link").hidden = true;
   $("import").hidden = true;
