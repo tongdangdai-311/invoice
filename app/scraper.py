@@ -47,8 +47,7 @@ INVOICE_DATE_RE = re.compile(r"Invoice Date:?\s*(\d{1,2})/(\d{1,2})/(\d{4})", re
 ORDER_DATE_RE = re.compile(r"Order Date:?\s*(\d{1,2})/(\d{1,2})/(\d{4})", re.I)
 
 # The web app watches for these exact lines to know when to ask you to sign in.
-SIGN_IN_NEEDED = "Please sign in using the browser window (waiting up to 5 minutes)..."
-SIGNED_IN = "Signed in."
+from app.scrape_messages import SIGN_IN_NEEDED, SIGNED_IN  # noqa: E402  (watched for by the web app)
 
 
 STARTED = time.monotonic()

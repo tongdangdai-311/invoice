@@ -1,9 +1,9 @@
+# What the live site (Vercel) installs. Keep it small: Vercel limits the bundle size.
+# On your own computer install requirements-local.txt instead, which adds the scraper.
 fastapi
 uvicorn
-playwright
 python-multipart
 pymysql
 python-dotenv
 anthropic
-faker
 pdfplumber

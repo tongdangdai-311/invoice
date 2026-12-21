@@ -14,7 +14,7 @@ from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
 from app import accounts, memo_ai, pdf_invoices, store, tasks
-from app.scraper import SIGN_IN_NEEDED, SIGNED_IN
+from app.scrape_messages import SIGN_IN_NEEDED, SIGNED_IN
 
 ROOT = Path(__file__).resolve().parent.parent
 FRONTEND = ROOT / "frontend"
