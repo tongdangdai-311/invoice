@@ -13,7 +13,7 @@ from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
-from app import accounts, memo_ai, store, tasks
+from app import accounts, memo_ai, pdf_invoices, store, tasks
 from app.scraper import SIGN_IN_NEEDED, SIGNED_IN
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -125,6 +125,53 @@ class Done(BaseModel):
     done: bool
 
 
+class NewAccount(BaseModel):
+    username: str = Field(min_length=1, max_length=64)
+    display_name: str = Field("", max_length=100)
+    role: str = "member"
+    password: str = Field(max_length=200)
+    access: dict[str, str] = {}
+
+
+class AccountUpdate(BaseModel):  # Only the fields sent are changed.
+    display_name: str | None = Field(None, max_length=100)
+    role: str | None = None
+    active: bool | None = None
+    access: dict[str, str] | None = None
+
+
+class NewPassword(BaseModel):
+    password: str = Field(max_length=200)
+
+
+# ---- Who can open what (see RBAC.md). Every request goes through require_login, which
+# finds the page a path belongs to here. Looking (GET) needs "read" on that page; anything
+# else needs "write". A path that isn't listed is for admins only, so a new route stays
+# closed until it is added here. ----
+PAGE_PATHS = {
+    "invoices": ("/fw-webb", "/api/orders", "/api/drafts", "/api/import", "/api/import-log", "/api/scrape",
+                 "/api/vendors"),
+    "tasks": ("/tasks", "/api/tasks", "/api/users"),
+    "tracking": ("/tracking", "/api/tracking"),  # Not built yet; already protected.
+}
+ANY_USER_PATHS = ("/static", "/logout", "/api/me")  # Everyone signed in.
+HOME_PAGES = {"invoices": "/fw-webb"}  # Where "/" goes for people without Tasks.
+
+
+def _under(path: str, prefixes: tuple[str, ...]) -> bool:
+    return any(path == prefix or path.startswith(prefix + "/") for prefix in prefixes)
+
+
+def is_allowed(user: dict, method: str, path: str) -> bool:
+    if path == "/" or _under(path, ANY_USER_PATHS):
+        return True  # "/" picks a page the user can see.
+    level = "read" if method in ("GET", "HEAD") else "write"
+    for page, prefixes in PAGE_PATHS.items():
+        if _under(path, prefixes):
+            return accounts.can(user, page, level)
+    return user["role"] == "admin"
+
+
 def current_user(request: Request) -> dict:
     """The signed-in user (set by the require_login middleware)."""
     return request.state.user
@@ -152,19 +199,32 @@ def task_error(request: Request, error: Exception) -> JSONResponse:
     return JSONResponse({"detail": str(error)}, status_code=400)
 
 
+@app.exception_handler(accounts.AccountError)
+def account_error(request: Request, error: Exception) -> JSONResponse:
+    return JSONResponse({"detail": str(error)}, status_code=400)
+
+
 @app.middleware("http")
 async def require_login(request: Request, call_next):
-    if request.url.path == "/login":
+    # The path the router uses. request.url is built from the Host header, which a client controls.
+    path = request.scope["path"]
+    if path == "/login":
         return await call_next(request)
     token = request.cookies.get(SESSION_COOKIE, "")
+    # Changes and admin requests re-check the account in the database every time.
+    fresh = request.method not in ("GET", "HEAD") or _under(path, ("/admin", "/api/admin"))
     try:
-        user = await run_in_threadpool(accounts.user_from_token, token) if token else None
+        user = await run_in_threadpool(accounts.user_from_token, token, fresh) if token else None
     except (pymysql.MySQLError, store.DatabaseNotConfigured, RuntimeError):
         user = None
     if user:
         request.state.user = user
-        return await call_next(request)
-    if request.url.path.startswith("/api/"):
+        if is_allowed(user, request.method, path):
+            return await call_next(request)
+        if path.startswith("/api/"):
+            return JSONResponse({"detail": "Your account doesn't have permission to do this."}, status_code=403)
+        return FileResponse(FRONTEND / "no_access.html", status_code=403)
+    if path.startswith("/api/"):
         return JSONResponse({"detail": "Sign in required"}, status_code=401)
     return RedirectResponse("/login", status_code=303)
 
@@ -202,8 +262,14 @@ def logout() -> RedirectResponse:
 
 
 @app.get("/", include_in_schema=False)
-def index() -> FileResponse:
-    return FileResponse(FRONTEND / "home.html")  # Your to-do list, with the app menu.
+def index(request: Request):
+    user = current_user(request)
+    if accounts.can(user, "tasks", "read"):
+        return FileResponse(FRONTEND / "home.html")  # Your to-do list, with the app menu.
+    for page, url in HOME_PAGES.items():
+        if accounts.can(user, page, "read"):
+            return RedirectResponse(url, status_code=303)
+    return FileResponse(FRONTEND / "no_access.html")
 
 
 @app.get("/static/{name}", include_in_schema=False)
@@ -228,7 +294,44 @@ def me(request: Request) -> dict:
 
 @app.get("/api/users")
 def users() -> list[dict]:
+    """Names for the task pages. Usernames and access stay on the admin page."""
+    return [
+        {"id": u["id"], "display_name": u["display_name"], "role": u["role"],
+         "can_take_tasks": accounts.can_take_tasks(u)}
+        for u in accounts.list_users() if u["active"]
+    ]
+
+
+@app.get("/admin", include_in_schema=False)
+def admin_page() -> FileResponse:
+    return FileResponse(FRONTEND / "admin.html")
+
+
+@app.get("/api/admin/users")
+def admin_users() -> list[dict]:
     return accounts.list_users()
+
+
+@app.post("/api/admin/users", status_code=201)
+def admin_add_user(new: NewAccount) -> dict:
+    return accounts.create_user(new.username, new.display_name, new.role, new.password, new.access)
+
+
+@app.patch("/api/admin/users/{user_id}")
+def admin_update_user(user_id: int, update: AccountUpdate, request: Request) -> dict:
+    user = accounts.update_user(
+        user_id, actor_id=current_user(request)["id"], **update.model_dump(exclude_unset=True))
+    if user is None:
+        raise HTTPException(404, "Account not found")
+    return user
+
+
+@app.put("/api/admin/users/{user_id}/password")
+def admin_set_password(user_id: int, new: NewPassword) -> dict:
+    username = next((u["username"] for u in accounts.list_users() if u["id"] == user_id), None)
+    if username is None or not accounts.set_password(username, new.password):
+        raise HTTPException(404, "Account not found")
+    return {"ok": True}
 
 
 @app.get("/api/tasks")
@@ -388,7 +491,10 @@ def import_csv(file: UploadFile, added_by: str = Form("")) -> dict:
         orders = store.parse_csv(file.file.read())
     except ValueError as error:
         raise HTTPException(400, str(error)) from None
-    new_ids = store.save_orders(orders)
+    try:
+        new_ids = store.save_orders(orders)
+    except ValueError as error:
+        raise HTTPException(400, str(error)) from None
     store.log_csv_import(new_ids, added_by.strip()[:100])
     return {
         "imported": [
@@ -400,6 +506,38 @@ def import_csv(file: UploadFile, added_by: str = Form("")) -> dict:
             for order in orders
         ]
     }
+
+
+@app.get("/api/vendors")
+def vendors() -> list[str]:
+    return list(store.VENDORS)
+
+
+@app.post("/api/import/pdf")
+def import_pdfs(files: list[UploadFile], vendor: str = Form(...), added_by: str = Form("")) -> dict:
+    """Upload one or more invoice PDFs from a Billtrust vendor. Each file is read and checked
+    on its own: good ones are saved (as one import log entry), bad ones are listed with why."""
+    if vendor not in store.VENDORS or vendor == store.DEFAULT_VENDOR:
+        raise HTTPException(400, "Choose Plumbers' Supply, Portland Group or Ferguson.")
+    imported, failed, new_ids, skipped = [], [], [], 0
+    for file in files:
+        try:
+            orders, problems, skipped_pages = pdf_invoices.parse_pdf(file.file.read(), vendor)
+        except ValueError as error:
+            failed.append({"file": file.filename, "error": str(error)})
+            continue
+        skipped += skipped_pages
+        failed += [{"file": file.filename, "error": problem} for problem in problems]
+        for order in orders:  # Saved one by one, so one clash doesn't block the rest.
+            try:
+                new_ids += store.save_orders([order], vendor=vendor)
+            except ValueError as error:  # The order number belongs to another vendor.
+                failed.append({"file": file.filename, "error": str(error)})
+                continue
+            imported.append({"file": file.filename, "order_id": order["order_id"], "items": len(order["items"]),
+                             "total_cents": order["total_cents"]})
+    store.log_pdf_import(new_ids, added_by.strip()[:100], vendor)
+    return {"imported": imported, "failed": failed, "skipped_pages": skipped}
 
 
 @app.post("/api/scrape", status_code=202)

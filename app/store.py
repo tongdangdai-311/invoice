@@ -41,6 +41,8 @@ SCHEMA = (
         picked_up_by VARCHAR(100) NULL,
         draft TINYINT(1) NOT NULL DEFAULT 0,
         batch_id BIGINT NULL,
+        vendor VARCHAR(64) NOT NULL DEFAULT 'F.W. Webb',
+        tax_cents BIGINT NOT NULL DEFAULT 0,
         INDEX idx_invoice_id (invoice_id)
     ) CHARACTER SET utf8mb4
     """,
@@ -51,7 +53,11 @@ SCHEMA = (
         display_name  VARCHAR(100) NOT NULL,
         role          VARCHAR(16) NOT NULL,
         password_hash VARCHAR(255) NOT NULL,
-        created_at    DATETIME NOT NULL
+        created_at    DATETIME NOT NULL,
+        active        TINYINT(1) NOT NULL DEFAULT 1,
+        access_invoices VARCHAR(8) NOT NULL DEFAULT 'write',
+        access_tasks    VARCHAR(8) NOT NULL DEFAULT 'write',
+        access_tracking VARCHAR(8) NOT NULL DEFAULT 'write'
     ) CHARACTER SET utf8mb4
     """,
     """
@@ -79,7 +85,8 @@ SCHEMA = (
         invoice_count INT NOT NULL,
         total_cents   BIGINT NOT NULL,
         undone_at     DATETIME NULL,
-        undone_by     VARCHAR(100) NULL
+        undone_by     VARCHAR(100) NULL,
+        vendor        VARCHAR(64) NOT NULL DEFAULT 'F.W. Webb'
     ) CHARACTER SET utf8mb4
     """,
     """
@@ -111,7 +118,25 @@ ADDED_COLUMNS = {
     "draft": "TINYINT(1) NOT NULL DEFAULT 0",
     # The import log entry (import_batches.id) that added this order; Undo removes by it.
     "batch_id": "BIGINT NULL",
+    # Who sent the invoice. Everything before this was from F.W. Webb.
+    "vendor": "VARCHAR(64) NOT NULL DEFAULT 'F.W. Webb'",
+    # Tax printed on the invoice (PDF imports). total_cents already includes it.
+    "tax_cents": "BIGINT NOT NULL DEFAULT 0",
 }
+ADDED_BATCH_COLUMNS = {"vendor": "VARCHAR(64) NOT NULL DEFAULT 'F.W. Webb'"}
+# Accounts made before access control keep what they could do: edit everything.
+ADDED_USER_COLUMNS = {
+    "active": "TINYINT(1) NOT NULL DEFAULT 1",
+    "access_invoices": "VARCHAR(8) NOT NULL DEFAULT 'write'",
+    "access_tasks": "VARCHAR(8) NOT NULL DEFAULT 'write'",
+    "access_tracking": "VARCHAR(8) NOT NULL DEFAULT 'write'",
+}
+
+# The suppliers, in the order the invoice page shows them. F.W. Webb comes from its own portal
+# (scrape or CSV); the others use Billtrust and are uploaded as PDFs (app/pdf_invoices.py).
+VENDORS = ("F.W. Webb", "Plumbers' Supply", "Portland Group", "Ferguson")
+DEFAULT_VENDOR = VENDORS[0]
+
 
 def due_date_for(purchased_on: date | None) -> date | None:
     """Invoices are due on the last day of the month after the purchase:
@@ -196,10 +221,11 @@ def _cursor():
                 for statement in SCHEMA:
                     cursor.execute(statement)
                 # Databases created before these columns existed need them added.
-                for column, definition in ADDED_COLUMNS.items():
-                    cursor.execute("SHOW COLUMNS FROM orders LIKE %s", (column,))
-                    if not cursor.fetchone():
-                        cursor.execute(f"ALTER TABLE orders ADD COLUMN {column} {definition}")
+                for table, columns in (("orders", ADDED_COLUMNS), ("users", ADDED_USER_COLUMNS), ("import_batches", ADDED_BATCH_COLUMNS)):
+                    for column, definition in columns.items():
+                        cursor.execute(f"SHOW COLUMNS FROM {table} LIKE %s", (column,))
+                        if not cursor.fetchone():
+                            cursor.execute(f"ALTER TABLE {table} ADD COLUMN {column} {definition}")
                 _schema_ready = True
             yield cursor
         conn.commit()
@@ -279,7 +305,7 @@ def parse_csv(raw: bytes) -> list[dict]:
 
 def save_orders(
     orders: list[dict], invoice_id: str | None = None, purchased_on: date | None = None,
-    picked_up_by: str = "", draft: bool = False,
+    picked_up_by: str = "", draft: bool = False, vendor: str = DEFAULT_VENDOR,
 ) -> list[str]:
     """Insert or refresh orders. A memo the user already wrote is never overwritten,
     and a known purchase date is kept when a CSV import has none. A missing due date
@@ -287,33 +313,45 @@ def save_orders(
     (including one typed in by hand) is kept. Picked up by works the same way: filled
     in when known, never overwriting a name already there. With draft=True new orders
     wait in the draft list; an order that's already there keeps its draft/added state.
+    An order can also carry its own purchased_on, due_on (printed on PDF invoices) and tax_cents.
+    Refuses an order number that already belongs to another vendor, rather than mixing them.
     Returns the ids of the orders that were new (not refreshed), for the import log."""
-    due_on = due_date_for(purchased_on)
+    if vendor not in VENDORS:
+        raise ValueError(f"Unknown vendor {vendor!r}")
     now = datetime.now(timezone.utc).replace(microsecond=0, tzinfo=None)
     new_ids = []
     with _cursor() as cursor:
         for order in orders:
-            cursor.execute("SELECT 1 FROM orders WHERE order_id = %s", (order["order_id"],))
-            if not cursor.fetchone():
+            cursor.execute("SELECT vendor FROM orders WHERE order_id = %s", (order["order_id"],))
+            existing = cursor.fetchone()
+            if existing is None:
                 new_ids.append(order["order_id"])
+            elif existing["vendor"] != vendor:
+                raise ValueError(
+                    f"Order {order['order_id']} is already saved as a {existing['vendor']} invoice, "
+                    f"so it wasn't added as {vendor}.")
+            order_purchased = order.get("purchased_on") or purchased_on
+            order_due = order.get("due_on") or due_date_for(order_purchased)
             cursor.execute(
                 """
                 INSERT INTO orders
                     (order_id, invoice_id, job_name, memo, total_cents, imported_at,
-                     purchased_on, due_on, picked_up_by, draft)
-                VALUES (%s, %s, %s, '', %s, %s, %s, %s, NULLIF(%s, ''), %s) AS new
+                     purchased_on, due_on, picked_up_by, draft, vendor, tax_cents)
+                VALUES (%s, %s, %s, '', %s, %s, %s, %s, NULLIF(%s, ''), %s, %s, %s) AS new
                 ON DUPLICATE KEY UPDATE
                     invoice_id = COALESCE(new.invoice_id, orders.invoice_id),
                     job_name = new.job_name,
                     total_cents = new.total_cents,
+                    tax_cents = new.tax_cents,
                     purchased_on = COALESCE(new.purchased_on, orders.purchased_on),
                     due_on = COALESCE(orders.due_on, new.due_on),
                     picked_up_by = COALESCE(orders.picked_up_by, new.picked_up_by)
                 """,  # imported_at is left alone: it records when the order was first added.
                 (
                     order["order_id"], invoice_id, order["job_name"],
-                    order["total_cents"], now, purchased_on, due_on,
+                    order["total_cents"], now, order_purchased, order_due,
                     picked_up_by or order.get("picked_up_by", ""), int(draft),
+                    vendor, order.get("tax_cents", 0),
                 ),
             )
             cursor.execute("DELETE FROM items WHERE order_id = %s", (order["order_id"],))
@@ -405,7 +443,7 @@ def _utc_now() -> datetime:
     return datetime.now(timezone.utc).replace(microsecond=0, tzinfo=None)
 
 
-def _new_batch(cursor, added_by: str, source: str, order_ids: list[str]) -> int | None:
+def _new_batch(cursor, added_by: str, source: str, order_ids: list[str], vendor: str = DEFAULT_VENDOR) -> int | None:
     """Write an import log entry for these orders and tag them with it."""
     if not order_ids:
         return None
@@ -413,9 +451,9 @@ def _new_batch(cursor, added_by: str, source: str, order_ids: list[str]) -> int 
     cursor.execute(f"SELECT COALESCE(SUM(total_cents), 0) AS total FROM orders WHERE order_id IN ({marks})", order_ids)
     total = cursor.fetchone()["total"]
     cursor.execute(
-        "INSERT INTO import_batches (created_at, added_by, source, invoice_count, total_cents) "
-        "VALUES (%s, %s, %s, %s, %s)",
-        (_utc_now(), added_by, source, len(order_ids), total),
+        "INSERT INTO import_batches (created_at, added_by, source, invoice_count, total_cents, vendor) "
+        "VALUES (%s, %s, %s, %s, %s, %s)",
+        (_utc_now(), added_by, source, len(order_ids), total, vendor),
     )
     batch_id = cursor.lastrowid
     cursor.execute(f"UPDATE orders SET batch_id = %s WHERE order_id IN ({marks})", [batch_id, *order_ids])
@@ -436,6 +474,12 @@ def log_csv_import(order_ids: list[str], added_by: str) -> None:
     """A CSV import goes straight into the list; log the orders it added (not ones it refreshed)."""
     with _cursor() as cursor:
         _new_batch(cursor, added_by, "csv", order_ids)
+
+
+def log_pdf_import(order_ids: list[str], added_by: str, vendor: str) -> None:
+    """Uploaded PDFs go straight into the list too, logged under their vendor."""
+    with _cursor() as cursor:
+        _new_batch(cursor, added_by, "pdf", order_ids, vendor)
 
 
 def list_batches() -> list[dict]:

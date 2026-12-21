@@ -3,6 +3,7 @@
 
 # Company financial data: invoices, statements, debt tracker, portal photos
 docs/
+sample/
 view-source*
 
 # Local files

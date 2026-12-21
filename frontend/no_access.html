@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Page not available</title>
+<link rel="stylesheet" href="/static/sidebar.css">
+<link rel="stylesheet" href="/static/shell.css">
+</head>
+<body>
+<div class="app-shell">
+  <aside id="side" class="side"></aside>
+  <div class="app-main">
+    <header id="top" class="top"></header>
+    <main>
+      <h1>This page isn't available</h1>
+      <p class="lead">It doesn't exist, or your account can't open it. Use the menu to open another page, or ask an admin if you need access.</p>
+      <p id="message" class="message" role="alert"></p>
+    </main>
+  </div>
+</div>
+<script src="/static/sidebar.js"></script>
+<script src="/static/shell.js"></script>
+<script>startShell("none").catch((error) => showMessage(error.message));</script>
+</body>
+</html>

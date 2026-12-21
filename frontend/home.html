@@ -75,8 +75,8 @@ async function load() {
     $("done").replaceChildren(...done.map((t) => taskCard(t, me, opts)));
 
     // Leaders see who has what (open tasks per person), each linking to that person's board.
-    $("team-box").hidden = me.role !== "leader";
-    if (me.role === "leader") {
+    $("team-box").hidden = !me.leads;
+    if (me.leads) {
       $("team").replaceChildren(...users.map((u) => {
         const n = all.filter((t) => t.owner_id === u.id && !t.done_at).length;
         return el("a", { className: "card member", href: `/tasks/board/${u.id}` },

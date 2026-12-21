@@ -15,7 +15,7 @@ window.AppSidebar = (() => {
   }
 
   // Pages without their own sidebar link highlight their parent: personal boards -> Task board;
-  // Paid invoices and Import log (reached from the invoice page's buttons) -> F.W. Webb invoices.
+  // Paid invoices and Import log (reached from the invoice page's buttons) -> Supplier invoices.
   const PARENT = { myboard: "board", paid: "invoices", log: "invoices" };
 
   function sidebar(user, current) {
@@ -25,14 +25,15 @@ window.AppSidebar = (() => {
       if (key === current) a.setAttribute("aria-current", "page");
       return a;
     };
+    // Pages hidden from this account are left out (the server refuses them too).
+    const group = (page, title, ...links) => user.access[page] === "hidden" ? []
+      : [make("div", { className: "nav-group" }, title, user.access[page] === "read" ? " · view only" : ""), ...links];
     const nav = make("nav", { className: "nav" },
-      make("div", { className: "nav-group", textContent: "Tasks" }),
-      link("/", "My to-do", "home"),
-      link("/tasks", "Task board", "board"),
-      make("div", { className: "nav-group", textContent: "Invoices" }),
-      link("/fw-webb", "F.W. Webb invoices", "invoices"),
-      make("div", { className: "nav-group", textContent: "Coming soon" }),
-      make("span", {}, "Camera work tracking", make("small", { className: "soon", textContent: "Soon" })));
+      ...group("tasks", "Tasks", link("/", "My to-do", "home"), link("/tasks", "Task board", "board")),
+      ...group("invoices", "Invoices", link("/fw-webb", "Supplier invoices", "invoices")),
+      ...group("tracking", "Coming soon",
+        make("span", {}, "Camera work tracking", make("small", { className: "soon", textContent: "Soon" }))),
+      ...(user.role === "admin" ? [make("div", { className: "nav-group", textContent: "Admin" }), link("/admin", "Accounts", "admin")] : []));
     nav.setAttribute("aria-label", "App");
     document.getElementById("side").replaceChildren(
       make("a", { className: "brand", href: "/" }, make("span", { className: "mark" }), "Workspace"), nav);

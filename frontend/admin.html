@@ -1,0 +1,203 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Accounts</title>
+<link rel="stylesheet" href="/static/sidebar.css">
+<link rel="stylesheet" href="/static/shell.css">
+<style>
+  main { max-width: 1180px; }
+  .table-wrap { overflow-x: auto; padding: 0; }
+  table { width: 100%; border-collapse: collapse; }
+  th, td { padding: 10px 12px; text-align: left; border-bottom: 1px solid var(--line); vertical-align: middle; white-space: nowrap; }
+  tbody tr:last-child td { border-bottom: none; }
+  th { font-size: 13px; color: var(--muted); }
+  tr.inactive { opacity: .65; }
+  select, .fields input { padding: 6px 10px; border: 1px solid var(--line); border-radius: 8px; background: #fff; }
+  select:disabled { background: transparent; color: var(--muted); }
+  .sub { color: var(--muted); font-size: 13px; }
+  .fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; align-items: end; }
+  .fields label { display: grid; gap: 4px; font-size: 13px; font-weight: 600; }
+  .fields input, .fields select { width: 100%; font-weight: 400; font-size: 15px; }
+  .help { color: var(--muted); font-size: 14px; margin: 10px 0 0; }
+  dialog { border: 1px solid var(--line); border-radius: 12px; padding: 20px; width: min(380px, 92vw); background: var(--card); }
+  dialog h2 { margin: 0 0 12px; }
+  dialog .actions { margin-top: 16px; }
+</style>
+</head>
+<body>
+<div class="app-shell">
+  <aside id="side" class="side"></aside>
+  <div class="app-main">
+    <header id="top" class="top"></header>
+    <main>
+      <h1>Accounts</h1>
+      <p class="lead">Choose what each person can see and change. Changes save as soon as you pick them.</p>
+      <p id="message" class="message" role="alert"></p>
+
+      <div class="card table-wrap">
+        <table>
+          <thead><tr><th>Person</th><th>Role</th><th>Invoices</th><th>Tasks</th><th>Work tracking</th><th></th></tr></thead>
+          <tbody id="rows"></tbody>
+        </table>
+      </div>
+      <p class="help"><strong>Hidden</strong>: the page isn't in their menu and won't open. <strong>View</strong>: they can look but not change anything. <strong>Edit</strong>: they can look and change.<br>
+        <strong>Admins</strong> can edit every page and manage accounts. <strong>Leaders</strong> can also assign and manage everyone's tasks, if they can edit Tasks.</p>
+
+      <h2>Add an account</h2>
+      <form id="add" class="card">
+        <div class="fields">
+          <label>Name <input id="new-name" maxlength="100" autocomplete="off" required></label>
+          <label>Username <input id="new-username" maxlength="64" autocomplete="off" autocapitalize="none" required></label>
+          <label>Password (8+ characters) <input id="new-password" type="password" minlength="8" maxlength="200" autocomplete="new-password" required></label>
+          <label>Role <select id="new-role"></select></label>
+          <label>Invoices <select id="new-invoices"></select></label>
+          <label>Tasks <select id="new-tasks"></select></label>
+          <label>Work tracking <select id="new-tracking"></select></label>
+          <button id="add-save" class="btn primary" type="submit">Add account</button>
+        </div>
+      </form>
+    </main>
+  </div>
+</div>
+
+<dialog id="password-dialog" aria-labelledby="password-title">
+  <form id="password-form" class="fields">
+    <div>
+      <h2 id="password-title">Reset password</h2>
+      <label>New password (8+ characters)
+        <input id="reset-password" type="password" minlength="8" maxlength="200" autocomplete="new-password" required></label>
+      <p class="help">This signs them out everywhere. Tell them the new password yourself.</p>
+      <p id="password-error" class="message" role="alert"></p>
+      <div class="actions">
+        <button id="password-cancel" class="btn" type="button">Cancel</button>
+        <button id="password-save" class="btn primary" type="submit">Reset password</button>
+      </div>
+    </div>
+  </form>
+</dialog>
+
+<script src="/static/sidebar.js"></script>
+<script src="/static/shell.js"></script>
+<script>
+const PAGES = { invoices: "Invoices", tasks: "Tasks", tracking: "Work tracking" };
+const LEVELS = { hidden: "Hidden", read: "View", write: "Edit" };
+const ROLES = { member: "Member", leader: "Leader", admin: "Admin" };
+let me, resetting = null;
+
+const options = (choices, value) => Object.entries(choices).map(([key, text]) =>
+  el("option", { value: key, textContent: text, defaultSelected: key === value, selected: key === value }));
+
+async function save(user, change, okText) {
+  try {
+    await api(`/api/admin/users/${user.id}`, { method: "PATCH", json: change });
+    showMessage(okText, true);
+  } catch (error) {
+    showMessage(`Not saved for ${user.display_name}: ${error.message}`);
+  }
+  await load();  // Always show what is really stored.
+}
+
+function row(user) {
+  const self = user.id === me.id;
+  const admin = user.role === "admin";
+  const name = user.display_name;
+
+  const role = el("select", { ariaLabel: `Role for ${name}`, disabled: self, title: self ? "You can't change your own role" : "" },
+    ...options(ROLES, user.role));
+  role.addEventListener("change", () => {
+    if (role.value === "admin" && !confirm(`Make ${name} an admin? They will be able to edit every page and manage all accounts.`)) {
+      role.value = user.role;
+      return;
+    }
+    save(user, { role: role.value }, `${name} is now: ${ROLES[role.value]}.`);
+  });
+
+  const access = Object.entries(PAGES).map(([page, title]) => {
+    const pick = el("select", { ariaLabel: `${title} access for ${name}`, disabled: admin, title: admin ? "Admins can edit every page" : "" },
+      ...options(LEVELS, user.access[page]));
+    pick.addEventListener("change", () =>
+      save(user, { access: { [page]: pick.value } }, `${name}, ${title}: ${LEVELS[pick.value]}.`));
+    return el("td", {}, pick);
+  });
+
+  const reset = el("button", { className: "btn small", type: "button", textContent: "Reset password" });
+  reset.addEventListener("click", () => {
+    resetting = user;
+    $("password-title").textContent = `Reset password for ${name}`;
+    $("reset-password").value = "";
+    $("password-error").textContent = "";
+    $("password-dialog").showModal();
+  });
+  const toggle = el("button", { className: "btn small danger", type: "button", textContent: user.active ? "Deactivate" : "Activate" });
+  toggle.addEventListener("click", () => {
+    if (user.active && !confirm(`Deactivate ${name}? They will be signed out and can't sign in again until you activate them.`)) return;
+    save(user, { active: !user.active }, `${name} is ${user.active ? "deactivated" : "active again"}.`);
+  });
+
+  return el("tr", { className: user.active ? "" : "inactive" },
+    el("td", {}, el("strong", { textContent: name }), self ? " (you)" : "",
+      el("div", { className: "sub", textContent: user.username + (user.active ? "" : " · deactivated") })),
+    el("td", {}, role), ...access,
+    el("td", {}, el("div", { className: "actions" }, reset, self ? null : toggle)));
+}
+
+async function load() {
+  try {
+    $("rows").replaceChildren(...(await api("/api/admin/users")).map(row));
+  } catch (error) {
+    showMessage(`Could not load accounts: ${error.message}`);
+  }
+}
+
+$("password-cancel").addEventListener("click", () => $("password-dialog").close());
+$("password-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  $("password-save").disabled = true;
+  try {
+    await api(`/api/admin/users/${resetting.id}/password`, { method: "PUT", json: { password: $("reset-password").value } });
+    $("password-dialog").close();
+    if (resetting.id === me.id) { location.href = "/login"; return; }  // Your own sign-in ended too.
+    showMessage(`Password changed for ${resetting.display_name}.`, true);
+  } catch (error) {
+    $("password-error").textContent = error.message;
+  } finally {
+    $("password-save").disabled = false;
+  }
+});
+
+// New accounts start view-only, so edit access is always a deliberate choice.
+$("new-role").append(...options(ROLES, "member"));
+for (const page of Object.keys(PAGES)) $(`new-${page}`).append(...options(LEVELS, "read"));
+$("new-role").addEventListener("change", () => {
+  for (const page of Object.keys(PAGES)) {
+    const admin = $("new-role").value === "admin";
+    $(`new-${page}`).disabled = admin;
+    if (admin) $(`new-${page}`).value = "write";
+  }
+});
+$("add").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  $("add-save").disabled = true;
+  try {
+    const user = await api("/api/admin/users", { method: "POST", json: {
+      display_name: $("new-name").value, username: $("new-username").value, password: $("new-password").value,
+      role: $("new-role").value,
+      access: Object.fromEntries(Object.keys(PAGES).map((page) => [page, $(`new-${page}`).value])),
+    } });
+    $("add").reset();
+    $("new-role").dispatchEvent(new Event("change"));
+    showMessage(`Added ${user.display_name}. They can sign in as "${user.username}".`, true);
+    await load();
+  } catch (error) {
+    showMessage(`Could not add the account: ${error.message}`);
+  } finally {
+    $("add-save").disabled = false;
+  }
+});
+
+startShell("admin").then((user) => { me = user; return load(); }).catch((error) => showMessage(error.message));
+</script>
+</body>
+</html>

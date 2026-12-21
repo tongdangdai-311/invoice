@@ -1,4 +1,5 @@
 """Shared task board: anyone adds tasks, members take them, leaders assign them."""
+from app import accounts
 from app.store import _cursor
 
 _SELECT = """
@@ -59,14 +60,15 @@ def take_task(user: dict, task_id: int) -> None:
 
 def assign_task(user: dict, task_id: int, owner_id: int | None) -> None:
     """Leaders only: give a task to anyone, or unassign it (owner_id None)."""
-    if user["role"] != "leader":
+    if not user["leads"]:
         raise TaskError("Only a leader can assign tasks.")
     with _cursor() as cursor:
         _get(cursor, task_id)
         if owner_id is not None:
-            cursor.execute("SELECT 1 FROM users WHERE id = %s", (owner_id,))
-            if not cursor.fetchone():
-                raise TaskError("That person doesn't have an account.")
+            cursor.execute("SELECT * FROM users WHERE id = %s", (owner_id,))
+            owner = cursor.fetchone()
+            if owner is None or not accounts.can_take_tasks(accounts.public(owner)):
+                raise TaskError("That person can't take tasks: they need an active account that can edit Tasks.")
         cursor.execute(
             "UPDATE tasks SET owner_id = %s, assigned_by = %s WHERE id = %s",
             (owner_id, user["id"] if owner_id else None, task_id),
@@ -77,7 +79,7 @@ def release_task(user: dict, task_id: int) -> None:
     """Give your task back to the board (leaders can do it for anyone)."""
     with _cursor() as cursor:
         task = _get(cursor, task_id)
-        if task["owner_id"] != user["id"] and user["role"] != "leader":
+        if task["owner_id"] != user["id"] and not user["leads"]:
             raise TaskError("This task isn't yours.")
         cursor.execute("UPDATE tasks SET owner_id = NULL, assigned_by = NULL, done_at = NULL WHERE id = %s", (task_id,))
 
@@ -86,7 +88,7 @@ def set_done(user: dict, task_id: int, done: bool) -> None:
     """Mark your task done (or not done). Done tasks stay on the boards, ticked."""
     with _cursor() as cursor:
         task = _get(cursor, task_id)
-        if task["owner_id"] != user["id"] and user["role"] != "leader":
+        if task["owner_id"] != user["id"] and not user["leads"]:
             raise TaskError("Only the person who has this task can mark it done.")
         cursor.execute(
             "UPDATE tasks SET done_at = IF(%s, UTC_TIMESTAMP(), NULL) WHERE id = %s", (done, task_id)
@@ -97,6 +99,6 @@ def delete_task(user: dict, task_id: int) -> None:
     """Leaders can delete any task; members only ones they added that nobody has taken."""
     with _cursor() as cursor:
         task = _get(cursor, task_id)
-        if user["role"] != "leader" and not (task["created_by"] == user["id"] and task["owner_id"] is None):
+        if not user["leads"] and not (task["created_by"] == user["id"] and task["owner_id"] is None):
             raise TaskError("You can only delete tasks you added that nobody has taken yet.")
         cursor.execute("DELETE FROM tasks WHERE id = %s", (task_id,))

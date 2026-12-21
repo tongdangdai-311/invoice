@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>F.W. Webb Invoices</title>
+<title>Supplier Invoices</title>
 <style>
   :root { --ink: #1c2024; --muted: #626b75; --line: #dde1e6; --bg: #f5f6f8; --accent: #1f5f8b; --bad: #a32020; --good: #1d6b3a; --soon: #b7791f; }
   * { box-sizing: border-box; }
@@ -28,6 +28,7 @@
   .drafts p { margin: 4px 0 12px; color: var(--muted); }
   #drafts-summary { color: var(--muted); font-variant-numeric: tabular-nums; }
   #drafts-summary strong { color: var(--ink); }
+  .drafts-actions[hidden] { display: none; }
   .drafts-actions { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; align-items: center; margin-top: 12px; }
   .who { display: flex; align-items: center; gap: 8px; margin-right: auto; font-size: 13px; font-weight: 600; color: var(--muted); }
   .who input { font: inherit; font-weight: 400; color: var(--ink); padding: 6px 10px; border: 1px solid var(--line); border-radius: 6px; width: 180px; }
@@ -119,6 +120,17 @@
   .items-row > td { background: #fafbfc; padding: 4px 12px 14px 40px; }
   .items th { font-size: 12px; color: var(--muted); }
   .items td, .items th { padding: 5px 10px; }
+  /* One card per vendor, with its own scrape and upload buttons. */
+  .vendors { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 10px; margin: 0 0 18px; }
+  .vendors[hidden] { display: none; }
+  .vendor { background: #fff; border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; }
+  .vendor h2 { font-size: 15px; margin: 0 0 2px; }
+  .vendor p { margin: 0 0 10px; color: var(--muted); font-size: 13px; }
+  .vendor-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+  .vendor-actions button, .vendor-actions .file-btn { font-size: 14px; padding: 5px 12px; }
+  .vendor-actions .file-btn[hidden] { display: none; }
+  .vendor-tag { display: block; font-size: 12px; color: var(--muted); white-space: nowrap; }
+  .items tr.tax td { color: var(--muted); border-top: 1px solid var(--line); }
   .empty { padding: 44px 20px; text-align: center; color: var(--muted); }
 </style>
 <link rel="stylesheet" href="/static/sidebar.css">
@@ -132,13 +144,23 @@
   <a id="back" class="back" href="/fw-webb" hidden>&larr; Invoice list</a>
   <header>
     <div class="title">
-      <h1 id="title">F.W. Webb Invoices</h1>
+      <h1 id="title">Supplier Invoices</h1>
       <a id="paid-link" class="link-btn" href="/fw-webb/paid">Paid invoices</a>
       <a id="log-link" class="link-btn" href="/fw-webb/log">Import log</a>
     </div>
-    <label id="import" class="file-btn"><span id="file-label">Import CSV</span><input id="file" type="file" accept=".csv,.txt,text/csv"></label>
-    <button id="scrape" class="primary">Scrape invoices</button>
   </header>
+
+  <section id="vendors" class="vendors" aria-label="Get invoices from each vendor">
+    <div class="vendor">
+      <h2>F.W. Webb</h2>
+      <p>Scrape the portal, or import its CSV export.</p>
+      <div class="vendor-actions">
+        <button id="scrape" class="primary">Scrape invoices</button>
+        <label id="import" class="file-btn"><span id="file-label">Import CSV</span><input id="file" type="file" accept=".csv,.txt,text/csv"></label>
+      </div>
+    </div>
+    <!-- Billtrust vendors (Plumbers' Supply, Portland Group, Ferguson) are added by vendorCards(). -->
+  </section>
 
   <pre id="log" aria-live="polite"></pre>
   <p id="message" role="alert"></p>
@@ -168,6 +190,7 @@
   </div>
 
   <div class="slicers">
+    <div class="slicer"><span class="slicer-label" id="vendor-label">Vendor</span><div id="vendor-chips" class="chips" role="group" aria-labelledby="vendor-label"></div></div>
     <div class="slicer"><span class="slicer-label" id="month-label">Month</span><div id="month-chips" class="chips" role="group" aria-labelledby="month-label"></div></div>
     <div class="slicer"><span class="slicer-label" id="job-label">Job</span><div id="job-chips" class="chips" role="group" aria-labelledby="job-label"></div></div>
     <div class="slicer"><span class="slicer-label" id="type-label">Job type</span><div id="type-chips" class="chips" role="group" aria-labelledby="type-label"></div></div>
@@ -227,10 +250,10 @@
 
 <script src="/static/sidebar.js"></script>
 <script>
-AppSidebar.start((location.pathname.replace(/\/$/, "").endsWith("/paid") ? "paid" : "invoices")).catch(() => {});
 const $ = (id) => document.getElementById(id);
 const money = (cents) => (cents / 100).toLocaleString("en-US", { style: "currency", currency: "USD" });
 let orders = [];
+let canEdit = false;  // Set from the account's access; view-only accounts get plain text, no buttons.
 let drafts = [];  // Scraped invoices waiting for review (unpaid list only).
 const open = new Set();
 // The same page shows unpaid invoices at /fw-webb and paid ones at /fw-webb/paid.
@@ -261,7 +284,7 @@ async function api(path, options) {
 }
 
 function matches(order, query) {
-  const haystack = [order.order_id, order.job_name, order.picked_up_by || "", order.memo, order.job_type || "", order.paid_by || "",
+  const haystack = [order.order_id, order.vendor || "", order.job_name, order.picked_up_by || "", order.memo, order.job_type || "", order.paid_by || "",
     ...order.items.flatMap((i) => [i.product, i.description])].join(" ").toLowerCase();
   return haystack.includes(query);
 }
@@ -298,6 +321,10 @@ function itemsTable(order) {
     el("td", { textContent: item.unit_price, className: "num" }),
     el("td", { textContent: item.uom }),
     el("td", { textContent: money(item.ext_cents), className: "num" })));
+  if (order.tax_cents) {  // PDF invoices print tax on its own line; the total includes it.
+    body.push(el("tr", { className: "tax" }, el("td"), el("td", { textContent: "Tax" }), el("td"), el("td"), el("td"),
+      el("td", { textContent: money(order.tax_cents), className: "num" })));
+  }
   return el("table", { className: "items" }, el("thead", {}, head), el("tbody", {}, ...body));
 }
 
@@ -318,7 +345,7 @@ function dueStatus(order) {
 function dueDateCell(order) {
   if (PAID) return el("td", { textContent: formatDay(order.due_on) || "—", className: "date" });
   const status = dueStatus(order);
-  const cell = el("td", {}, dueDateInput(order));
+  const cell = el("td", {}, canEdit ? dueDateInput(order) : el("div", { textContent: formatDay(order.due_on) || "—", className: "date" }));
   if (status) cell.append(el("span", { className: `due-note ${status.cls}`, textContent: status.text }));
   return cell;
 }
@@ -364,6 +391,7 @@ function showJobType(order) {
 
 // Filled by the scraper only when the portal clearly names someone (e.g. "VU"); otherwise typed here.
 function pickedUpByInput(order) {
+  if (!canEdit) return order.picked_up_by || "—";
   const input = el("input", { className: "picker", value: order.picked_up_by || "", placeholder: "—", maxLength: 100 });
   input.setAttribute("aria-label", `Picked up by, order ${order.order_id}`);
   input.setAttribute("list", "pickers");
@@ -392,6 +420,7 @@ function showPickers() {
 }
 
 function memoInput(order) {
+  if (!canEdit) return order.memo || "—";
   const input = el("input", { className: "memo", value: order.memo, placeholder: "Add a memo" });
   input.setAttribute("aria-label", `Memo for order ${order.order_id}`);
   input.addEventListener("change", async () => {
@@ -449,7 +478,7 @@ function paidCells(order) {
     el("td", { textContent: order.paid_card ? `•••• ${order.paid_card}` : "—", className: "card" }),
     el("td", { textContent: order.paid_by || "—" }),
     el("td", { textContent: formatDay(order.paid_on) || "—", className: "date" }),
-    el("td", {}, undo),
+    el("td", {}, canEdit ? undo : ""),
   ];
 }
 
@@ -560,15 +589,20 @@ function setUpMode() {
   }));
   $("draft-head").replaceChildren(...DRAFT_COLUMNS.map((name) => el("th", {
     textContent: name, className: name === "Items" || name === "Total price" ? "num" : name === "Invoice date" ? "date-col" : "" })));
+  vendorCards();
+  if (!canEdit) {
+    $("vendors").hidden = true;
+    document.querySelector(".drafts-actions").hidden = true;
+    document.querySelector(".drafts p").textContent = "Scraped invoices waiting for someone with edit access to review them.";
+  }
   if (!PAID) return;
   document.body.classList.add("paid");
-  document.title = "F.W. Webb Paid Invoices";
-  $("title").textContent = "F.W. Webb Paid Invoices";
+  document.title = "Supplier Paid Invoices";
+  $("title").textContent = "Paid Invoices";
   $("back").hidden = false;
   $("paid-link").hidden = true;
   $("log-link").hidden = true;
-  $("import").hidden = true;
-  $("scrape").hidden = true;
+  $("vendors").hidden = true;
   $("search").placeholder = "Search order, job, memo, item or who paid";
 }
 
@@ -614,7 +648,7 @@ function renderDrafts() {
       el("td", { textContent: money(order.total_cents), className: "num" }),
       el("td", { textContent: order.purchased_on ? formatDay(order.purchased_on) : "—", className: "date" }),
       dueDateCell(order),
-      el("td", {}, remove)));
+      el("td", {}, canEdit ? remove : "")));
     if (isOpen) rows.push(el("tr", { className: "items-row" }, el("td", { colSpan: DRAFT_COLUMNS.length }, itemsTable(order))));
   }
   $("draft-rows").replaceChildren(...rows);
@@ -657,6 +691,9 @@ $("drafts-cancel").addEventListener("click", () => finishDrafts("discard"));
 const pickedMonths = new Set();
 const pickedTypes = new Set();
 const pickedJobs = new Set();
+const pickedVendors = new Set();
+const VENDORS = ["F.W. Webb", "Plumbers' Supply", "Portland Group", "Ferguson"];  // As in store.VENDORS.
+const vendorOf = (order) => order.vendor || "F.W. Webb";
 const jobOf = (order) => order.job_group || "Other";  // Grouped on the server (store.JOB_GROUPS).
 const NO_DATE = "none", NO_TYPE = "none";
 const monthOf = (order) => order.purchased_on ? order.purchased_on.slice(0, 7) : NO_DATE;  // "2026-11"
@@ -687,6 +724,8 @@ function renderSlicers() {
   for (const key of pickedMonths) if (!orders.some((o) => monthOf(o) === key)) pickedMonths.delete(key);
   for (const key of pickedTypes) if (!orders.some((o) => typeOf(o) === key)) pickedTypes.delete(key);
   for (const key of pickedJobs) if (!orders.some((o) => jobOf(o) === key)) pickedJobs.delete(key);
+  // Every vendor always has a chip, even before it has invoices, so the row doesn't change.
+  renderSlicer("vendor-chips", pickedVendors, VENDORS, (key) => key);
   // Biggest jobs (by spend) first, "Other" last.
   const spend = new Map();
   for (const o of orders) spend.set(jobOf(o), (spend.get(jobOf(o)) || 0) + o.total_cents);
@@ -812,7 +851,8 @@ function render() {
   // Search and job type scope the chart; the month slicer then picks bars and rows.
   const base = orders.filter((o) => matches(o, query)
     && (!pickedTypes.size || pickedTypes.has(typeOf(o)))
-    && (!pickedJobs.size || pickedJobs.has(jobOf(o))));
+    && (!pickedJobs.size || pickedJobs.has(jobOf(o)))
+    && (!pickedVendors.size || pickedVendors.has(vendorOf(o))));
   const visible = sortByDue(base.filter((o) => !pickedMonths.size || pickedMonths.has(monthOf(o))));
   renderSlicers();
   renderChart(base);
@@ -828,7 +868,7 @@ function render() {
     });
     rows.push(el("tr", { className: PAID ? "" : dueStatus(order)?.cls || "" },
       el("td", {}, toggle),
-      el("td", { textContent: order.order_id, className: "order-id" }),
+      el("td", { className: "order-id" }, order.order_id, el("span", { className: "vendor-tag", textContent: vendorOf(order) })),
       el("td", { textContent: order.job_name }),
       el("td", {}, pickedUpByInput(order)),
       el("td", {}, memoInput(order)),
@@ -838,12 +878,12 @@ function render() {
       el("td", {
         textContent: order.purchased_on ? formatDay(order.purchased_on) : "—",
         title: order.purchased_on
-          ? `Invoice date from F.W. Webb. Added here ${formatDateTime(order.imported_at)}`
+          ? `Invoice date from ${vendorOf(order)}. Added here ${formatDateTime(order.imported_at)}`
           : `Invoice date unknown (imported from a CSV). Added here ${formatDateTime(order.imported_at)}`,
         className: "date",
       }),
       dueDateCell(order),
-      ...(PAID ? paidCells(order) : [el("td", {}, markPaidButton(order))])));
+      ...(PAID ? paidCells(order) : [el("td", {}, canEdit ? markPaidButton(order) : "")])));
     if (isOpen) {
       rows.push(el("tr", { className: "items-row" }, el("td", { colSpan: COLUMNS.length }, itemsTable(order))));
     }
@@ -857,7 +897,7 @@ function render() {
     ? "No orders match your search and filters."
     : PAID
       ? "No paid invoices yet. Use Mark paid on the invoice list to move an invoice here."
-      : "No unpaid invoices. Use Scrape invoices to sign in to F.W. Webb and download new ones.";
+      : "No unpaid invoices. Scrape F.W. Webb, or upload PDF invoices for the other vendors.";
 }
 
 async function load() {
@@ -883,7 +923,7 @@ let signInPrompted = false;  // Ask once per scrape, not on every poll.
 
 function updateSignInPrompt(status) {
   const dialog = $("signin-dialog");
-  if (status.running && status.needs_sign_in && !signInPrompted) {
+  if (canEdit && status.running && status.needs_sign_in && !signInPrompted) {
     signInPrompted = true;
     dialog.showModal();
   } else if (!status.needs_sign_in && dialog.open) {
@@ -953,12 +993,67 @@ $("file").addEventListener("change", async (event) => {
   }
 });
 
+// ---- PDF upload, one card per Billtrust vendor. Scraping these comes later. ----
+function vendorCards() {
+  if (document.querySelector(".vendor[data-vendor]")) return;
+  for (const vendor of VENDORS.slice(1)) {
+    const input = el("input", { type: "file", accept: ".pdf,application/pdf", multiple: true });
+    const label = el("span", { textContent: "Upload PDF" });
+    const upload = el("label", { className: "file-btn" }, label, input);
+    upload.title = `Choose one or more ${vendor} invoice PDFs`;
+    const scrape = el("button", { textContent: "Scrape invoices", disabled: true, title: "Coming soon: upload PDFs for now" });
+    input.addEventListener("change", () => uploadPdfs(vendor, input, label));
+    const card = el("div", { className: "vendor" },
+      el("h2", { textContent: vendor }),
+      el("p", { textContent: "Upload invoice PDFs from Billtrust. Scraping is coming soon." }),
+      el("div", { className: "vendor-actions" }, scrape, upload));
+    card.dataset.vendor = vendor;
+    $("vendors").append(card);
+  }
+}
+
+async function uploadPdfs(vendor, input, label) {
+  const files = [...input.files];
+  input.value = "";
+  if (!files.length) return;
+  const form = new FormData();
+  for (const file of files) form.append("files", file);
+  form.append("vendor", vendor);
+  form.append("added_by", myName());
+  const existing = new Set(orders.map((o) => o.order_id));
+  input.disabled = true;
+  label.textContent = "Reading...";
+  showMessage("");
+  try {
+    const { imported, failed, skipped_pages } = await api("/api/import/pdf", { method: "POST", body: form });
+    await load();
+    const fresh = imported.filter((o) => !existing.has(o.order_id));
+    const again = imported.length - fresh.length;
+    const total = imported.reduce((sum, o) => sum + o.total_cents, 0);
+    const bad = failed.map((f) => `${f.file}: ${f.error}`);
+    showMessage([
+      imported.length ? `${vendor}: read ${imported.length} ${imported.length === 1 ? "invoice" : "invoices"} (${money(total)}).` : "",
+      fresh.length ? `${fresh.length} new: ${fresh.map((o) => o.order_id).join(", ")}.` : "",
+      again ? `${again} already here, so ${again === 1 ? "it was" : "they were"} refreshed and memos kept.` : "",
+      skipped_pages ? `Skipped ${skipped_pages} statement or blank ${skipped_pages === 1 ? "page" : "pages"}.` : "",
+      bad.length ? `Not added: ${bad.join(" ")}` : "",
+    ].filter(Boolean).join(" "), bad.length === 0);
+  } catch (error) {
+    showMessage(`Could not upload: ${error.message}`);
+  } finally {
+    input.disabled = false;
+    label.textContent = "Upload PDF";
+  }
+}
+
 $("search").addEventListener("input", render);
 let resizeTimer;
 window.addEventListener("resize", () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(render, 150); });
-setUpMode();
-if (PAID) load();
-else pollScrape().catch((e) => showMessage(e.message));
+AppSidebar.start(PAID ? "paid" : "invoices").then((user) => {
+  canEdit = user.access.invoices === "write";
+  setUpMode();
+  return PAID ? load() : pollScrape();
+}).catch((e) => showMessage(e.message));
 </script>
 </body>
 </html>

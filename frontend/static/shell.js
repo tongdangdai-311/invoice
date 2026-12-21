@@ -40,7 +40,8 @@ function startShell(current) {
 function taskCard(task, me, opts) {
   const owned = task.owner_id !== null;
   const mine = task.owner_id === me.id;
-  const leader = me.role === "leader";
+  const leader = me.leads;
+  const readOnly = opts.readOnly || me.access.tasks !== "write";
   const card = el("article", { className: `task ${owned ? "owned" : "open"}${task.done_at ? " done" : ""}` });
 
   const act = async (button, call, okText) => {
@@ -68,13 +69,13 @@ function taskCard(task, me, opts) {
       task.done_at ? ` · done ${when(task.done_at)}` : ""));
 
   const actions = el("div", { className: "actions" });
-  if (!owned && !opts.readOnly) {
+  if (!owned && !readOnly) {
     const take = el("button", { className: "btn primary small", type: "button", textContent: "Take it" });
     take.addEventListener("click", () => act(take, () => api(`/api/tasks/${task.id}/take`, { method: "POST" }),
       `"${task.title}" is on your board now.`));
     actions.append(take);
   }
-  if ((mine || (leader && owned)) && !opts.readOnly) {
+  if ((mine || (leader && owned)) && !readOnly) {
     const box = el("input", { type: "checkbox", checked: Boolean(task.done_at) });
     box.addEventListener("change", () => act(null, () => api(`/api/tasks/${task.id}/done`, { method: "POST", json: { done: box.checked } }),
       box.checked ? `Marked "${task.title}" done.` : `"${task.title}" is open again.`));
@@ -84,10 +85,10 @@ function taskCard(task, me, opts) {
       `"${task.title}" is back on the board, unassigned.`));
     actions.append(back);
   }
-  if (leader && !opts.readOnly) {
+  if (leader && !readOnly) {
     const pick = el("select", { ariaLabel: `Assign "${task.title}" to` },
       el("option", { value: "", textContent: owned ? "Reassign to…" : "Assign to…" }),
-      ...opts.users.filter((u) => u.id !== task.owner_id).map((u) => el("option", { value: u.id, textContent: u.display_name })));
+      ...opts.users.filter((u) => u.can_take_tasks && u.id !== task.owner_id).map((u) => el("option", { value: u.id, textContent: u.display_name })));
     pick.addEventListener("change", () => {
       if (!pick.value) return;
       const name = pick.selectedOptions[0].textContent;
@@ -97,7 +98,7 @@ function taskCard(task, me, opts) {
     actions.append(pick);
   }
   const canDelete = leader || (task.created_by_id === me.id && !owned);
-  if (canDelete && !opts.readOnly) {
+  if (canDelete && !readOnly) {
     const del = el("button", { className: "btn small danger", type: "button", textContent: "Delete" });
     del.addEventListener("click", () => {
       if (confirm(`Delete "${task.title}"?`)) act(del, () => api(`/api/tasks/${task.id}`, { method: "DELETE" }), `Deleted "${task.title}".`);

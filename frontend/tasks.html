@@ -7,6 +7,7 @@
 <link rel="stylesheet" href="/static/sidebar.css">
 <link rel="stylesheet" href="/static/shell.css">
 <style>
+  .add[hidden] { display: none; }
   .add { display: grid; grid-template-columns: 1fr auto; gap: 8px; margin: 0 0 18px; }
   .add input, .add textarea { width: 100%; padding: 9px 12px; border: 1px solid var(--line); border-radius: 10px; background: #fff; }
   .add textarea { grid-column: 1 / -1; min-height: 58px; resize: vertical; }
@@ -59,7 +60,7 @@ async function load() {
     const showDone = $("show-done").checked;
     const visible = list.filter((t) => showDone || !t.done_at);
     // Someone else's board is read-only for members; leaders can act anywhere.
-    const readOnly = Boolean(boardOf) && boardOf !== me.id && me.role !== "leader";
+    const readOnly = Boolean(boardOf) && boardOf !== me.id && !me.leads;
     $("list").replaceChildren(...(visible.length
       ? visible.map((t) => taskCard(t, me, { users, onChange: load, readOnly }))
       : [el("div", { className: "empty", textContent: boardOf ? "No tasks on this board." : "No tasks yet. Add the first one above." })]));
@@ -88,6 +89,8 @@ $("show-done").addEventListener("change", load);
 
 startShell(boardOf === null ? "board" : "myboard").then(async (user) => {
   me = user;
+  const canEdit = me.access.tasks === "write";
+  $("add").hidden = !canEdit;
   if (boardOf) {
     const owner = (await api("/api/users")).find((u) => u.id === boardOf);
     const name = boardOf === me.id ? "My" : owner ? `${owner.display_name}'s` : "This";
@@ -95,7 +98,7 @@ startShell(boardOf === null ? "board" : "myboard").then(async (user) => {
     $("title").textContent = `${name} board`;
     $("lead").textContent = "The tasks this person has, oldest first. It's the same data as the task board, so the two always match.";
     $("back").hidden = false;
-    $("add").hidden = boardOf !== me.id;  // You add to your own board, or to the main board.
+    $("add").hidden = !canEdit || boardOf !== me.id;  // You add to your own board, or to the main board.
   }
   load();
 }).catch((error) => showMessage(error.message));

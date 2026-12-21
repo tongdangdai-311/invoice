@@ -13,6 +13,7 @@
   header { display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: center; justify-content: space-between; margin-bottom: 6px; }
   h1 { font-size: 22px; margin: 0; }
   .lead { color: var(--muted); margin: 0 0 18px; }
+  .who[hidden] { display: none; }
   .who { display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 600; color: var(--muted); }
   .who input { font: inherit; font-weight: 400; color: var(--ink); padding: 6px 10px; border: 1px solid var(--line); border-radius: 6px; width: 180px; }
   #message { margin: 0 0 12px; color: var(--bad); }
@@ -57,16 +58,16 @@
   <a class="back" href="/fw-webb">&larr; Invoice list</a>
   <header>
     <h1>Import log</h1>
-    <label class="who">Your name <input id="name" maxlength="100" autocomplete="name" placeholder="Needed to undo"></label>
+    <label id="who" class="who" hidden>Your name <input id="name" maxlength="100" autocomplete="name" placeholder="Needed to undo"></label>
   </header>
-  <p class="lead">Every time invoices are added, from a scrape or a CSV import. Undo removes exactly the invoices that import added.</p>
+  <p class="lead">Every time invoices are added, from a scrape, a CSV import or a PDF upload. Undo removes exactly the invoices that import added.</p>
   <p id="message" role="alert"></p>
   <div class="table-wrap">
     <table>
       <thead><tr><th>When</th><th>Added by</th><th>From</th><th class="num">Invoices</th><th class="num">Total</th><th>Status</th><th></th></tr></thead>
       <tbody id="rows"></tbody>
     </table>
-    <div id="empty" class="empty" hidden>Nothing has been added yet. Invoices you add from the draft list, or import from a CSV, show up here.</div>
+    <div id="empty" class="empty" hidden>Nothing has been added yet. Invoices you add from the draft list, import from a CSV, or upload as PDFs, show up here.</div>
   </div>
 </main>
 </div>
@@ -74,7 +75,6 @@
 
 <script src="/static/sidebar.js"></script>
 <script>
-AppSidebar.start("log").catch(() => {});
 const $ = (id) => document.getElementById(id);
 const openBatches = new Set();     // Log entries whose Details are showing.
 const batchOrders = new Map();     // batch id -> its invoices, fetched once.
@@ -183,6 +183,7 @@ async function undo(batch, button) {
 }
 
 let batches = [];
+let canEdit = false;  // View-only accounts don't get Undo.
 
 function renderRows() {
   $("rows").replaceChildren(...batches.flatMap((batch) => {
@@ -198,11 +199,11 @@ function renderRows() {
     const row = el("tr", { className: batch.undone_at ? "undone" : "" },
       el("td", { className: "when", textContent: when(batch.created_at) }),
       el("td", { textContent: batch.added_by || "—" }),
-      el("td", { textContent: batch.source === "csv" ? "CSV import" : "Scrape" }),
+      el("td", { textContent: `${{ csv: "CSV import", pdf: "PDF upload" }[batch.source] || "Scrape"} · ${batch.vendor || "F.W. Webb"}` }),
       el("td", { className: "num", textContent: batch.invoice_count }),
       el("td", { className: "num", textContent: money(batch.total_cents) }),
       el("td", { className: `status${batch.undone_at ? " undone" : ""}`, textContent: status(batch) }),
-      el("td", {}, el("div", { className: "actions" }, details, ...(done ? [] : [button]))));
+      el("td", {}, el("div", { className: "actions" }, details, ...(done || !canEdit ? [] : [button]))));
     if (!isOpen) return [row];
     return [row, el("tr", { className: "detail-row" }, el("td", { colSpan: 7 }, detailTable(batch, batchOrders.get(batch.id) || [])))];
   }));
@@ -219,7 +220,11 @@ async function load() {
 }
 
 $("name").value = myName();
-load();
+AppSidebar.start("log").then((user) => {
+  canEdit = user.access.invoices === "write";
+  $("who").hidden = !canEdit;
+  return load();
+}).catch((error) => showMessage(error.message));
 </script>
 </body>
 </html>
