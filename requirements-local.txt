@@ -2,4 +2,3 @@
 #   .\.venv\Scripts\python.exe -m pip install -r requirements-local.txt
 -r requirements.txt
 playwright  # Scraping F.W. Webb (opens a browser here for you to sign in); not on the live site.
-faker       # seed.py test data.

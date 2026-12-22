@@ -86,6 +86,7 @@
   dialog { width: min(420px, calc(100% - 32px)); max-width: 420px; border: 1px solid var(--line); border-radius: 8px; padding: 22px; color: var(--ink); }
   dialog::backdrop { background: rgb(0 0 0 / .35); }
   dialog h2 { font-size: 18px; margin: 0 0 8px; }
+  #typed-dialog h2 { margin-bottom: 14px; }
   dialog p { margin: 0 0 18px; color: var(--muted); }
   .dialog-actions { display: flex; gap: 8px; justify-content: flex-end; }
   #message:empty { display: none; }
@@ -124,12 +125,29 @@
   .vendors { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 10px; margin: 0 0 18px; }
   .vendors[hidden] { display: none; }
   .vendor { background: #fff; border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; }
-  .vendor h2 { font-size: 15px; margin: 0 0 2px; }
+  .vendor h2 { font-size: 15px; margin: 0 0 10px; }
   .vendor p { margin: 0 0 10px; color: var(--muted); font-size: 13px; }
   .vendor-actions { display: flex; flex-wrap: wrap; gap: 6px; }
   .vendor-actions button, .vendor-actions .file-btn { font-size: 14px; padding: 5px 12px; }
   .vendor-actions .file-btn[hidden] { display: none; }
+  .vendor-actions .add-one { min-width: 34px; font-weight: 700; }
+  #add-invoice[hidden] { display: none; }
   .vendor-tag { display: block; font-size: 12px; color: var(--muted); white-space: nowrap; }
+  /* Enter an invoice by hand. */
+  dialog.wide { width: min(880px, calc(100% - 32px)); max-width: 880px; }
+  .typed-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 0 12px; }
+  .typed-grid .field.span2 { grid-column: span 2; }
+  .field input, .field textarea { box-sizing: border-box; }
+  .typed-lines { width: 100%; border-collapse: collapse; margin: 4px 0 8px; }
+  .typed-lines th { font-size: 12px; color: var(--muted); text-align: left; padding: 4px; }
+  .typed-lines td { padding: 3px 4px; }
+  .typed-lines input { width: 100%; box-sizing: border-box; font: inherit; font-size: 14px; padding: 5px 7px; border: 1px solid var(--line); border-radius: 4px; }
+  .typed-lines .num input { text-align: right; }
+  .typed-lines .remove-line { padding: 3px 8px; }
+  .typed-total { display: flex; flex-wrap: wrap; gap: 8px 18px; align-items: center; justify-content: flex-end; margin: 6px 0 16px; font-variant-numeric: tabular-nums; }
+  .typed-total label { display: flex; gap: 8px; align-items: center; font-size: 13px; font-weight: 600; }
+  .typed-total input { width: 110px; text-align: right; font: inherit; padding: 5px 7px; border: 1px solid var(--line); border-radius: 4px; }
+  .typed-total strong { font-size: 17px; }
   .items tr.tax td { color: var(--muted); border-top: 1px solid var(--line); }
   .empty { padding: 44px 20px; text-align: center; color: var(--muted); }
 </style>
@@ -148,15 +166,16 @@
       <a id="paid-link" class="link-btn" href="/fw-webb/paid">Paid invoices</a>
       <a id="log-link" class="link-btn" href="/fw-webb/log">Import log</a>
     </div>
+    <button id="add-invoice" type="button" class="primary type-in" data-vendor="">+ Add invoice</button>
   </header>
 
   <section id="vendors" class="vendors" aria-label="Get invoices from each vendor">
     <div class="vendor">
       <h2>F.W. Webb</h2>
-      <p>Scrape the portal, or import its CSV export.</p>
       <div class="vendor-actions">
         <button id="scrape" class="primary">Scrape invoices</button>
         <label id="import" class="file-btn"><span id="file-label">Import CSV</span><input id="file" type="file" accept=".csv,.txt,text/csv"></label>
+        <button type="button" class="type-in add-one" data-vendor="F.W. Webb" title="Add an F.W. Webb invoice by hand" aria-label="Add an F.W. Webb invoice by hand">+</button>
       </div>
     </div>
     <!-- Billtrust vendors (Plumbers' Supply, Portland Group, Ferguson) are added by vendorCards(). -->
@@ -228,6 +247,36 @@
 </dialog>
 
 <datalist id="pickers"></datalist>
+<datalist id="vendor-names"></datalist>
+
+<dialog id="typed-dialog" class="wide" aria-labelledby="typed-title">
+  <form id="typed-form" novalidate>
+    <h2 id="typed-title">Add an invoice</h2>
+    <div class="typed-grid">
+      <label class="field"><span>Vendor</span><input id="typed-vendor" maxlength="64" list="vendor-names" required autocomplete="off" placeholder="Any vendor"></label>
+      <label class="field"><span>Invoice #</span><input id="typed-number" maxlength="64" required autocomplete="off"></label>
+      <label class="field"><span>Job name</span><input id="typed-job" maxlength="255" placeholder="e.g. 42 ASHFORD"></label>
+      <label class="field"><span>Picked up by</span><input id="typed-picker" maxlength="100" list="pickers"></label>
+      <label class="field"><span>Invoice date</span><input id="typed-date" type="date"></label>
+      <label class="field"><span>Due date</span><input id="typed-due" type="date"></label>
+      <label class="field span2"><span>Memo</span><input id="typed-memo" maxlength="2000" placeholder="e.g. PVC drain piping: Plumbing"></label>
+    </div>
+    <table class="typed-lines">
+      <thead><tr><th>Product</th><th>Description</th><th class="num">Qty</th><th class="num">Unit price</th><th>UOM</th><th class="num">Amount</th><th></th></tr></thead>
+      <tbody id="typed-lines"></tbody>
+    </table>
+    <button id="typed-add-line" type="button">+ Add line</button>
+    <div class="typed-total">
+      <label>Tax <input id="typed-tax" inputmode="decimal" placeholder="0.00"></label>
+      <span>Total <strong id="typed-sum">$0.00</strong></span>
+    </div>
+    <p id="typed-error" class="form-error" role="alert"></p>
+    <div class="dialog-actions">
+      <button id="typed-cancel" type="button">Cancel</button>
+      <button id="typed-save" type="submit" class="primary">Save invoice</button>
+    </div>
+  </form>
+</dialog>
 
 <dialog id="pay-dialog" aria-labelledby="pay-title">
   <form id="pay-form" novalidate>
@@ -592,6 +641,7 @@ function setUpMode() {
   vendorCards();
   if (!canEdit) {
     $("vendors").hidden = true;
+    $("add-invoice").hidden = true;
     document.querySelector(".drafts-actions").hidden = true;
     document.querySelector(".drafts p").textContent = "Scraped invoices waiting for someone with edit access to review them.";
   }
@@ -603,6 +653,7 @@ function setUpMode() {
   $("paid-link").hidden = true;
   $("log-link").hidden = true;
   $("vendors").hidden = true;
+  $("add-invoice").hidden = true;  // New invoices start unpaid, on the main list.
   $("search").placeholder = "Search order, job, memo, item or who paid";
 }
 
@@ -725,7 +776,8 @@ function renderSlicers() {
   for (const key of pickedTypes) if (!orders.some((o) => typeOf(o) === key)) pickedTypes.delete(key);
   for (const key of pickedJobs) if (!orders.some((o) => jobOf(o) === key)) pickedJobs.delete(key);
   // Every vendor always has a chip, even before it has invoices, so the row doesn't change.
-  renderSlicer("vendor-chips", pickedVendors, VENDORS, (key) => key);
+  const others = [...new Set(orders.map(vendorOf))].filter((v) => !VENDORS.includes(v)).sort((a, b) => a.localeCompare(b));
+  renderSlicer("vendor-chips", pickedVendors, [...VENDORS, ...others], (key) => key);
   // Biggest jobs (by spend) first, "Other" last.
   const spend = new Map();
   for (const o of orders) spend.set(jobOf(o), (spend.get(jobOf(o)) || 0) + o.total_cents);
@@ -1002,11 +1054,13 @@ function vendorCards() {
     const upload = el("label", { className: "file-btn" }, label, input);
     upload.title = `Choose one or more ${vendor} invoice PDFs`;
     const scrape = el("button", { textContent: "Scrape invoices", disabled: true, title: "Coming soon: upload PDFs for now" });
+    const byHand = el("button", { type: "button", className: "type-in add-one", textContent: "+",
+      title: `Add a ${vendor} invoice by hand`, ariaLabel: `Add a ${vendor} invoice by hand` });
+    byHand.dataset.vendor = vendor;
     input.addEventListener("change", () => uploadPdfs(vendor, input, label));
     const card = el("div", { className: "vendor" },
       el("h2", { textContent: vendor }),
-      el("p", { textContent: "Upload invoice PDFs from Billtrust. Scraping is coming soon." }),
-      el("div", { className: "vendor-actions" }, scrape, upload));
+      el("div", { className: "vendor-actions" }, scrape, upload, byHand));
     card.dataset.vendor = vendor;
     $("vendors").append(card);
   }
@@ -1045,6 +1099,114 @@ async function uploadPdfs(vendor, input, label) {
     label.textContent = "Upload PDF";
   }
 }
+
+// ---- Enter an invoice by hand ----
+// Vendor names for the Vendor box: the main four and every one used before.
+async function showVendorNames() {
+  try {
+    $("vendor-names").replaceChildren(...(await api("/api/vendors")).map((name) => el("option", { value: name })));
+  } catch {}  // Only suggestions; typing still works.
+}
+const cents = (text) => {  // "1,234.56" -> 123456; "" -> 0; anything else -> NaN.
+  const t = String(text || "").replace(/[$,\s]/g, "");
+  if (!t) return 0;
+  return /^-?\d*\.?\d{0,2}$/.test(t) && t !== "-" && t !== "." ? Math.round(Number(t) * 100) : NaN;
+};
+
+function typedLine() {
+  const input = (cls, attrs = {}) => el("input", { className: cls, ...attrs });
+  const qty = input("qty", { inputmode: "decimal" }), price = input("price", { inputmode: "decimal" });
+  const amount = input("amount", { inputmode: "decimal" });
+  // Amount fills in from qty × price until it's typed over.
+  const fill = () => {
+    if (amount.dataset.typed) return;
+    const q = Number(qty.value.replace(/,/g, "")), p = cents(price.value);
+    amount.value = qty.value && price.value && isFinite(q) && !isNaN(p) ? (Math.round(q * p) / 100).toFixed(2) : "";
+    typedTotal();
+  };
+  qty.addEventListener("input", fill);
+  price.addEventListener("input", fill);
+  amount.addEventListener("input", () => { amount.dataset.typed = amount.value ? "1" : ""; typedTotal(); });
+  const remove = el("button", { type: "button", className: "remove-line", textContent: "×", title: "Remove this line" });
+  const row = el("tr", {},
+    el("td", {}, input("product", { maxLength: 255 })), el("td", {}, input("description", { maxLength: 1000 })),
+    el("td", { className: "num" }, qty), el("td", { className: "num" }, price),
+    el("td", {}, input("uom", { maxLength: 32, placeholder: "EA" })), el("td", { className: "num" }, amount),
+    el("td", {}, remove));
+  for (const [cls, label] of [["product", "Product"], ["description", "Description"], ["qty", "Qty"],
+    ["price", "Unit price"], ["uom", "UOM"], ["amount", "Amount"]]) row.querySelector(`.${cls}`).setAttribute("aria-label", label);
+  remove.addEventListener("click", () => {
+    if ($("typed-lines").children.length > 1) row.remove();
+    else row.querySelectorAll("input").forEach((i) => { i.value = ""; delete i.dataset.typed; });
+    typedTotal();
+  });
+  return row;
+}
+
+function typedTotal() {
+  const parts = [...$("typed-lines").querySelectorAll(".amount")].map((i) => cents(i.value)).concat(cents($("typed-tax").value));
+  $("typed-sum").textContent = parts.some(isNaN) ? "—" : money(parts.reduce((a, b) => a + b, 0));
+}
+
+function openTyped(vendor) {
+  $("typed-form").reset();
+  $("typed-vendor").value = vendor;
+  $("typed-title").textContent = vendor ? `Add a ${vendor} invoice` : "Add an invoice";
+  showVendorNames();
+  $("typed-lines").replaceChildren(typedLine());
+  $("typed-error").textContent = "";
+  $("typed-save").disabled = false;
+  typedTotal();
+  $("typed-dialog").showModal();
+  (vendor ? $("typed-number") : $("typed-vendor")).focus();
+}
+
+document.addEventListener("click", (event) => {
+  const button = event.target.closest(".type-in");
+  if (button) openTyped(button.dataset.vendor);
+});
+$("typed-add-line").addEventListener("click", () => {
+  const row = typedLine();
+  $("typed-lines").append(row);
+  row.querySelector("input").focus();
+});
+$("typed-tax").addEventListener("input", typedTotal);
+$("typed-form").addEventListener("input", () => { $("typed-error").textContent = ""; });  // Clear a warning once they fix it.
+$("typed-cancel").addEventListener("click", () => $("typed-dialog").close());
+$("typed-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const rows = [...$("typed-lines").children];
+  const value = (row, cls) => row.querySelector(`.${cls}`).value.trim();
+  const lines = rows.filter((r) => [...r.querySelectorAll("input")].some((i) => i.value.trim()));
+  const problem = !$("typed-vendor").value.trim() ? "Enter the vendor's name."
+    : !$("typed-number").value.trim() ? "Enter the invoice number."
+    : !lines.length ? "Add at least one line."
+    : lines.some((r) => !value(r, "description") && !value(r, "product")) ? "Each line needs a description or product code."
+    : lines.some((r) => !value(r, "amount") || isNaN(cents(value(r, "amount")))) ? "Each line needs an amount, like 12.50."
+    : isNaN(cents($("typed-tax").value)) ? "Tax should be an amount, like 4.92." : "";
+  if (problem) { $("typed-error").textContent = problem; return; }
+  $("typed-save").disabled = true;
+  try {
+    const saved = await api("/api/orders/typed", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        vendor: $("typed-vendor").value, order_id: $("typed-number").value.trim(), job_name: $("typed-job").value,
+        picked_up_by: $("typed-picker").value, memo: $("typed-memo").value,
+        purchased_on: $("typed-date").value || null, due_on: $("typed-due").value || null,
+        tax: $("typed-tax").value, added_by: myName(),
+        items: lines.map((r) => ({ product: value(r, "product"), description: value(r, "description"), qty: value(r, "qty"),
+          unit_price: value(r, "price"), uom: value(r, "uom"), amount: value(r, "amount") })),
+      }),
+    });
+    $("typed-dialog").close();
+    await load();
+    showMessage(`${saved.vendor}: added invoice ${saved.order_id} (${saved.items} ${saved.items === 1 ? "line" : "lines"}, ${money(saved.total_cents)}). You can undo it in the Import log.`, true);
+  } catch (error) {
+    $("typed-error").textContent = `Not saved: ${error.message}`;
+    $("typed-save").disabled = false;
+  }
+});
 
 $("search").addEventListener("input", render);
 let resizeTimer;

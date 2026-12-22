@@ -60,7 +60,7 @@
     <h1>Import log</h1>
     <label id="who" class="who" hidden>Your name <input id="name" maxlength="100" autocomplete="name" placeholder="Needed to undo"></label>
   </header>
-  <p class="lead">Every time invoices are added, from a scrape, a CSV import or a PDF upload. Undo removes exactly the invoices that import added.</p>
+  <p class="lead">Every time invoices are added, from a scrape, a CSV import, a PDF upload or typed in by hand. Undo removes exactly the invoices that import added.</p>
   <p id="message" role="alert"></p>
   <div class="table-wrap">
     <table>
@@ -199,7 +199,7 @@ function renderRows() {
     const row = el("tr", { className: batch.undone_at ? "undone" : "" },
       el("td", { className: "when", textContent: when(batch.created_at) }),
       el("td", { textContent: batch.added_by || "—" }),
-      el("td", { textContent: `${{ csv: "CSV import", pdf: "PDF upload" }[batch.source] || "Scrape"} · ${batch.vendor || "F.W. Webb"}` }),
+      el("td", { textContent: `${{ csv: "CSV import", pdf: "PDF upload", typed: "Typed in" }[batch.source] || "Scrape"} · ${batch.vendor || "F.W. Webb"}` }),
       el("td", { className: "num", textContent: batch.invoice_count }),
       el("td", { className: "num", textContent: money(batch.total_cents) }),
       el("td", { className: `status${batch.undone_at ? " undone" : ""}`, textContent: status(batch) }),

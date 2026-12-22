@@ -136,6 +136,25 @@ ADDED_USER_COLUMNS = {
 # (scrape or CSV); the others use Billtrust and are uploaded as PDFs (app/pdf_invoices.py).
 VENDORS = ("F.W. Webb", "Plumbers' Supply", "Portland Group", "Ferguson")
 DEFAULT_VENDOR = VENDORS[0]
+# Invoices typed in by hand (often ones that came by email) can be from any other vendor too.
+VENDOR_MAX = 64
+
+
+def vendor_names() -> list[str]:
+    """The four main vendors, then every other vendor that has an invoice, A to Z."""
+    with _cursor() as cursor:
+        cursor.execute("SELECT DISTINCT vendor FROM orders")
+        others = {row["vendor"] for row in cursor.fetchall()} - set(VENDORS)
+    return [*VENDORS, *sorted(others, key=str.lower)]
+
+
+def canonical_vendor(name: str) -> str:
+    """A typed vendor name, matched to one already used regardless of capitals and spacing
+    ("ferguson" -> "Ferguson"), so the same vendor isn't split in two. '' if blank."""
+    name = " ".join((name or "").split())[:VENDOR_MAX]
+    if not name:
+        return ""
+    return next((known for known in vendor_names() if known.lower() == name.lower()), name)
 
 
 def due_date_for(purchased_on: date | None) -> date | None:
@@ -316,8 +335,8 @@ def save_orders(
     An order can also carry its own purchased_on, due_on (printed on PDF invoices) and tax_cents.
     Refuses an order number that already belongs to another vendor, rather than mixing them.
     Returns the ids of the orders that were new (not refreshed), for the import log."""
-    if vendor not in VENDORS:
-        raise ValueError(f"Unknown vendor {vendor!r}")
+    if not vendor or len(vendor) > VENDOR_MAX:
+        raise ValueError("Enter the vendor's name.")
     now = datetime.now(timezone.utc).replace(microsecond=0, tzinfo=None)
     new_ids = []
     with _cursor() as cursor:
@@ -480,6 +499,17 @@ def log_pdf_import(order_ids: list[str], added_by: str, vendor: str) -> None:
     """Uploaded PDFs go straight into the list too, logged under their vendor."""
     with _cursor() as cursor:
         _new_batch(cursor, added_by, "pdf", order_ids, vendor)
+
+
+def add_typed_order(order: dict, vendor: str, memo: str, added_by: str) -> None:
+    """Save an invoice someone typed in by hand, as its own import log entry ("Typed in").
+    Refuses an order number that is already saved, so a typed invoice never overwrites one."""
+    if get_order(order["order_id"]) is not None:
+        raise ValueError(f"Order {order['order_id']} is already in the list.")
+    new_ids = save_orders([order], vendor=vendor)
+    with _cursor() as cursor:
+        cursor.execute("UPDATE orders SET memo = %s WHERE order_id = %s", (memo, order["order_id"]))
+        _new_batch(cursor, added_by, "typed", new_ids, vendor)
 
 
 def list_batches() -> list[dict]:

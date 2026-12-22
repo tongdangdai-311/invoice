@@ -112,6 +112,32 @@ class Payment(BaseModel):
     paid_by: str = Field(min_length=1, max_length=100)
 
 
+Money = Field("", max_length=20)  # Dollars as typed, e.g. "1,234.56" or "-5.00".
+
+
+class TypedItem(BaseModel):
+    product: str = Field("", max_length=255)
+    description: str = Field("", max_length=1000)
+    qty: str = Field("", max_length=32)
+    unit_price: str = Field("", max_length=32)
+    uom: str = Field("", max_length=32)
+    amount: str = Money
+
+
+class TypedInvoice(BaseModel):
+    """An invoice typed in by hand on the invoice page."""
+    vendor: str = Field(max_length=200)  # Any name; matched to one already used.
+    order_id: str = Field(min_length=1, max_length=64)
+    job_name: str = Field("", max_length=255)
+    picked_up_by: str = Field("", max_length=100)
+    memo: str = Field("", max_length=2000)
+    purchased_on: date | None = None
+    due_on: date | None = None  # Empty: the end of the month after the invoice date.
+    tax: str = Money
+    items: list[TypedItem] = Field(min_length=1, max_length=200)
+    added_by: str = Field("", max_length=100)
+
+
 class NewTask(BaseModel):
     title: str = Field(min_length=1, max_length=200)
     notes: str = Field("", max_length=2000)
@@ -508,9 +534,42 @@ def import_csv(file: UploadFile, added_by: str = Form("")) -> dict:
     }
 
 
+@app.post("/api/orders/typed", status_code=201)
+def add_typed_invoice(invoice: TypedInvoice) -> dict:
+    """Save an invoice typed in by hand. The total is the lines plus tax, worked out here."""
+    order_id = invoice.order_id.strip()
+    if not order_id:
+        raise HTTPException(400, "Enter the invoice number.")
+    vendor = store.canonical_vendor(invoice.vendor)
+    if not vendor:
+        raise HTTPException(400, "Enter the vendor's name.")
+    try:
+        items = []
+        for number, line in enumerate(invoice.items, 1):
+            if not (line.description.strip() or line.product.strip()):
+                raise ValueError(f"Line {number}: enter a description or product code.")
+            if not line.amount.strip():
+                raise ValueError(f"Line {number}: enter the amount.")
+            items.append({"product": line.product.strip(), "description": line.description.strip(),
+                          "qty": line.qty.strip(), "unit_price": line.unit_price.strip(),
+                          "uom": line.uom.strip(), "ext_cents": store._to_cents(line.amount)})
+        tax_cents = store._to_cents(invoice.tax)
+        order = {
+            "order_id": order_id, "job_name": invoice.job_name.strip(), "items": items,
+            "picked_up_by": invoice.picked_up_by.strip(), "tax_cents": tax_cents,
+            "total_cents": sum(i["ext_cents"] for i in items) + tax_cents,
+            "purchased_on": invoice.purchased_on, "due_on": invoice.due_on,
+        }
+        store.add_typed_order(order, vendor, invoice.memo.strip(), invoice.added_by.strip())
+    except ValueError as error:  # A bad amount, a missing field, or the number is taken.
+        raise HTTPException(400, str(error)) from None
+    return {"order_id": order_id, "vendor": vendor, "items": len(items), "total_cents": order["total_cents"]}
+
+
 @app.get("/api/vendors")
 def vendors() -> list[str]:
-    return list(store.VENDORS)
+    """For the Vendor box's suggestions: the four main vendors, then any others used."""
+    return store.vendor_names()
 
 
 @app.post("/api/import/pdf")
